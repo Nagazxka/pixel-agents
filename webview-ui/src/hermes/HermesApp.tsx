@@ -22,38 +22,40 @@ import { POLL_INTERVAL_MS, requestFeed } from './feed.js';
 import type { HermesFeed, ReconciledAgent } from './model.js';
 import { reconcileAgents, retainUnavailableBoards } from './model.js';
 import { fitOfficeFrame, getOfficeBounds } from './officeFraming.js';
+import {
+  groupWorkload,
+  type WorkGroup,
+  workloadHeading,
+  workloadLabel,
+  type WorkState,
+} from './workload.js';
 
 const editorState = new EditorState();
 const noop = () => undefined;
 
-function statusLabel(status: ReconciledAgent['visualStatus']): string {
-  switch (status) {
-    case 'blocked':
-      return 'Bloqué';
-    case 'review':
-      return 'À valider';
-    case 'running':
-      return 'Actif';
-    case 'running-stale':
-      return 'Activité non confirmée';
-  }
-}
-
-function primaryCard(agent: ReconciledAgent) {
-  const statuses =
-    agent.visualStatus === 'review'
-      ? ['review', 'in_review']
-      : agent.visualStatus === 'blocked'
-        ? ['blocked']
-        : ['running'];
-  const candidates = agent.cards.filter((card) => statuses.includes(card.status));
+function Workload({
+  groups,
+  onJump,
+}: {
+  groups: readonly WorkGroup[];
+  onJump?: (state: WorkState) => void;
+}) {
   return (
-    candidates.find(
-      (card) =>
-        !card.sourceStale && (agent.visualStatus !== 'running' || card.heartbeat_state === 'live'),
-    ) ??
-    candidates[0] ??
-    agent.cards[0]
+    <span className="hermes-workload">
+      {groups.map(({ state, cards }) => {
+        const Pill = onJump ? 'button' : 'span';
+        return (
+          <Pill
+            className={`hermes-workload-pill work-${state}`}
+            key={state}
+            onClick={onJump && (() => onJump(state))}
+          >
+            {state === 'blocked' && <b aria-hidden="true">!</b>}
+            {workloadLabel(state, cards.length)}
+          </Pill>
+        );
+      })}
+    </span>
   );
 }
 
@@ -87,6 +89,8 @@ export default function HermesApp() {
   const [assetError, setAssetError] = useState<string | null>(null);
   const [officeZoom, setOfficeZoom] = useState(2);
   const officeViewport = useRef<HTMLElement>(null);
+  const detailPane = useRef<HTMLElement>(null);
+  const detailHeader = useRef<HTMLElement>(null);
   const panRef = useRef({ x: 0, y: 0 });
   const badges = useRef(new Map<number, HTMLButtonElement>());
 
@@ -136,6 +140,11 @@ export default function HermesApp() {
   const degraded =
     feedStale || (feed?.boards.some((board) => board.source_state !== 'ok') ?? false);
   const selected = agents.find((agent) => agent.id === selectedId) ?? null;
+  const workload = useMemo(
+    () => new Map(agents.map((agent) => [agent.id, groupWorkload(agent.cards)])),
+    [agents],
+  );
+  const selectedGroups = selected ? (workload.get(selected.id) ?? []) : [];
 
   useEffect(() => {
     document.title = 'Hermes Kanban · Pixel Agents';
@@ -255,6 +264,13 @@ export default function HermesApp() {
     if (office) office.selectedAgentId = null;
   };
 
+  const jumpToWork = (state: WorkState) => {
+    const pane = detailPane.current;
+    const target = pane?.querySelector<HTMLElement>(`[data-workgroup="${state}"]`);
+    if (pane && target)
+      pane.scrollTop = target.offsetTop - (detailHeader.current?.offsetHeight ?? 0);
+  };
+
   return (
     <main className="hermes-shell">
       <header className="hermes-header">
@@ -322,11 +338,12 @@ export default function HermesApp() {
           )}
           {office &&
             agents.map((agent) => {
-              const card = primaryCard(agent);
-              const state = `${statusLabel(agent.visualStatus)}${card?.sourceStale && agent.visualStatus !== 'running-stale' ? ' · ancien' : ''}`;
+              const groups = workload.get(agent.id) ?? [];
+              const card = groups[0]?.cards[0];
+              const summary = groups.map(({ state, cards }) => workloadLabel(state, cards.length));
               return (
                 <button
-                  className={`hermes-agent-badge ${agent.visualStatus}`}
+                  className={`hermes-agent-badge work-${groups[0]?.state ?? 'none'}`}
                   type="button"
                   key={agent.id}
                   ref={(el) => {
@@ -334,65 +351,90 @@ export default function HermesApp() {
                     else badges.current.delete(agent.id);
                   }}
                   aria-pressed={selectedId === agent.id}
-                  aria-label={`${agent.assignee} · ${state}${card ? ` · ${card.title}` : ''}`}
+                  aria-label={[agent.assignee, ...summary, ...(card ? [card.title] : [])].join(
+                    ' · ',
+                  )}
                   onClick={() => selectAgent(agent.id)}
                 >
                   <span className="hermes-agent-label">
-                    {agent.visualStatus === 'blocked' && <b aria-hidden="true">!</b>}
                     <strong>{agent.assignee}</strong>
                   </span>
-                  <span className="hermes-agent-state">{state}</span>
+                  <Workload groups={groups} />
                   {card && <span className="hermes-agent-task">{card.title}</span>}
                 </button>
               );
             })}
         </section>
 
-        <aside className={`hermes-detail ${selected ? 'is-open' : ''}`} aria-live="polite">
+        <aside
+          ref={detailPane}
+          className={`hermes-detail ${selected ? 'is-open' : ''}`}
+          aria-live="polite"
+        >
           {selected ? (
             <>
-              <button className="hermes-close" onClick={closeDetails} aria-label="Close details">
-                ×
-              </button>
-              <p className="hermes-kicker">ASSIGNEE</p>
-              <h2>{selected.assignee}</h2>
-              <div className={`hermes-status ${selected.visualStatus}`}>
-                {statusLabel(selected.visualStatus)}
-              </div>
-              <div className="hermes-cards">
-                {selected.cards.map((card) => (
-                  <article
-                    key={`${card.boardId ?? ''}:${card.id.toString()}`}
-                    className={`hermes-card ${card.status}`}
-                  >
-                    <div className="hermes-card-meta">
-                      <span>
-                        {card.boardLabel}
-                        {card.sourceStale ? ' · stale data' : ''}
-                      </span>
-                      <span>{card.status}</span>
-                    </div>
-                    <h3>{card.title}</h3>
-                    {card.status === 'running' && (
-                      <p>
-                        Heartbeat:{' '}
-                        {card.heartbeat_state === 'live' ? 'proven live' : card.heartbeat_state}
-                      </p>
-                    )}
-                    {card.block && (
-                      <div className="hermes-block-reason">
-                        <strong>{card.block.kind}</strong>
-                        <p>{card.block.reason}</p>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
+              <header className="hermes-detail-header" ref={detailHeader}>
+                <button className="hermes-close" onClick={closeDetails} aria-label="Close details">
+                  ×
+                </button>
+                <p className="hermes-kicker">TÂCHES DU BOT</p>
+                <h2>{selected.assignee}</h2>
+                <div className="hermes-detail-summary">
+                  <Workload groups={selectedGroups} onJump={jumpToWork} />
+                </div>
+              </header>
+              {selectedGroups.map(({ state, cards }) => (
+                <section
+                  className={`hermes-workgroup work-${state}`}
+                  data-workgroup={state}
+                  key={state}
+                >
+                  <h3>
+                    {workloadHeading(state)} <span>· {cards.length}</span>
+                  </h3>
+                  <div className="hermes-cards">
+                    {cards.map((card) => (
+                      <article
+                        key={`${card.boardId ?? ''}:${card.id.toString()}`}
+                        className="hermes-card"
+                      >
+                        <div className="hermes-card-meta">
+                          <span>{card.boardLabel}</span>
+                          {card.sourceStale && (
+                            <span>
+                              Dernier état :{' '}
+                              {card.status === 'blocked'
+                                ? 'bloquée'
+                                : card.status === 'running'
+                                  ? 'en cours'
+                                  : card.status === 'review' || card.status === 'in_review'
+                                    ? 'à valider'
+                                    : 'inconnu'}
+                            </span>
+                          )}
+                        </div>
+                        <h4>{card.title}</h4>
+                        {card.status === 'running' && (
+                          <p>
+                            {state === 'active' ? 'Heartbeat récent' : 'Heartbeat non confirmé'}
+                          </p>
+                        )}
+                        {card.block && (
+                          <div className="hermes-block-reason">
+                            <strong>{card.block.kind}</strong>
+                            <p>{card.block.reason}</p>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))}
             </>
           ) : (
             <div className="hermes-detail-empty">
               <span>↖</span>
-              Click an avatar to inspect every active, review, and blocked card.
+              Sélectionne un bot pour voir les tâches et le détail des blocages.
             </div>
           )}
         </aside>
@@ -400,13 +442,13 @@ export default function HermesApp() {
           {agents.map((agent) => (
             <button
               key={agent.assignee}
-              className={`hermes-avatar ${agent.visualStatus} ${selectedId === agent.id ? 'selected' : ''}`}
+              className={`hermes-avatar work-${workload.get(agent.id)?.[0]?.state ?? 'none'} ${selectedId === agent.id ? 'selected' : ''}`}
               onClick={() => selectAgent(agent.id)}
             >
               <span className="hermes-avatar-dot" />
               <span>
                 <strong>{agent.assignee}</strong>
-                <small>{statusLabel(agent.visualStatus)}</small>
+                <Workload groups={workload.get(agent.id) ?? []} />
               </span>
               <b>{agent.cards.length}</b>
             </button>

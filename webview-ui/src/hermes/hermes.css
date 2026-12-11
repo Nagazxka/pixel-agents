@@ -36,7 +36,7 @@
 
 .hermes-header h1,
 .hermes-detail h2,
-.hermes-card h3,
+.hermes-card h4,
 .hermes-header p,
 .hermes-detail p {
   margin: 0;
@@ -169,17 +169,24 @@
 .hermes-agent-badge[hidden] {
   display: none;
 }
-.hermes-agent-badge.blocked {
+.work-blocked {
   color: var(--hermes-red);
 }
-.hermes-agent-badge.review {
+.work-review {
   color: var(--hermes-amber);
 }
-.hermes-agent-badge.running {
+.work-active {
   color: var(--hermes-green);
 }
-.hermes-agent-badge.running-stale {
+.work-unconfirmed {
+  color: var(--hermes-blue);
+}
+.work-stale {
   color: var(--color-text-muted);
+}
+
+.hermes-agent-badge:has(.hermes-workload-pill:nth-child(3)) {
+  inset-block-start: max(4.5rem, var(--badge-y, 50%));
 }
 .hermes-agent-badge:focus-visible {
   outline: 0.125rem solid white;
@@ -202,14 +209,90 @@
   white-space: nowrap;
 }
 
-.hermes-agent-label b {
-  padding-inline: 0.4em;
-  color: #171827;
-  background: var(--hermes-red);
+.hermes-workload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.4em;
+  min-width: 0;
+  max-width: 100%;
+  font:
+    600 0.75rem / 1.15 system-ui,
+    sans-serif;
 }
 
-.hermes-agent-state {
+.hermes-workload-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  padding: 0.12em 0.3em;
+  border: 0.0625rem solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 0.2rem;
+  white-space: nowrap;
+}
+
+.hermes-workload-pill b {
+  font:
+    750 1em / 1 system-ui,
+    sans-serif;
+}
+
+.hermes-agent-badge .hermes-workload {
   font-size: 0.9em;
+}
+
+.hermes-detail-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block-end: 0.5rem;
+  background: #1e1e2e;
+}
+
+.hermes-detail-header h2 {
+  padding-inline-end: 2rem;
+}
+.hermes-detail-header .hermes-close {
+  inset: 0 0 auto auto;
+}
+.hermes-detail-summary {
+  margin-block-start: 0.4rem;
+}
+
+.hermes-detail-summary button {
+  background: #171827;
+  cursor: pointer;
+}
+
+.hermes-detail-summary button:is(:hover, :focus-visible) {
+  border-color: currentColor;
+  outline-offset: 0.12em;
+}
+
+.hermes-workgroup + .hermes-workgroup {
+  margin-top: 0.8rem;
+}
+
+.hermes-workgroup > h3 {
+  margin: 0 0 0.32rem;
+  font-size: 0.75rem;
+}
+
+.hermes-workgroup .hermes-card {
+  border-inline-start-color: var(--work-accent, var(--color-border));
+  color: var(--color-text);
+}
+
+.hermes-workgroup.work-blocked {
+  --work-accent: var(--hermes-red);
+}
+.hermes-workgroup.work-review {
+  --work-accent: var(--hermes-amber);
+}
+.hermes-workgroup.work-active {
+  --work-accent: var(--hermes-green);
+}
+.hermes-workgroup.work-unconfirmed {
+  --work-accent: var(--hermes-blue);
 }
 
 .hermes-agent-task {
@@ -344,7 +427,7 @@
   text-transform: uppercase;
 }
 
-.hermes-card h3 {
+.hermes-card h4 {
   font-size: 0.9375rem;
   font-weight: 650;
   line-height: 1.2;
@@ -422,7 +505,7 @@
   font-size: 0.8125rem;
 }
 
-.hermes-avatar b {
+.hermes-avatar > b {
   display: grid;
   place-items: center;
   width: 1.75rem;
@@ -467,7 +550,7 @@
   }
 
   .hermes-agent-badge {
-    --badge-edge: 16%;
+    --badge-edge: min(23%, 6.5rem);
   }
 
   .hermes-detail {
