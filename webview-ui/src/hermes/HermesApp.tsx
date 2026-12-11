@@ -1,12 +1,13 @@
 import './hermes.css';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DEFAULT_CHARACTER_PROFILES } from '../../../core/src/defaultCharacterProfiles.js';
 import { initBrowserMock } from '../browserMock.js';
 import { loadWardrobe } from '../characters/loadWardrobe.js';
 import { sheetToOfficeSprites } from '../characters/officeSprites.js';
 import { CharacterRenderer } from '../characters/renderer.js';
+import { CHARACTER_SITTING_OFFSET_PX, TOOL_OVERLAY_VERTICAL_OFFSET } from '../constants.js';
 import { OfficeCanvas } from '../office/components/OfficeCanvas.js';
 import { EditorState } from '../office/editor/editorState.js';
 import { OfficeState } from '../office/engine/officeState.js';
@@ -15,8 +16,9 @@ import { buildDynamicCatalog } from '../office/layout/furnitureCatalog.js';
 import { migrateLayoutColors } from '../office/layout/layoutSerializer.js';
 import { setCarpetSprites } from '../office/sprites/carpetTiles.js';
 import { setCharacterTemplates } from '../office/sprites/spriteData.js';
-import type { OfficeLayout } from '../office/types.js';
+import { CharacterState, type OfficeLayout } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
+import { POLL_INTERVAL_MS, requestFeed } from './feed.js';
 import type { HermesFeed, ReconciledAgent } from './model.js';
 import { reconcileAgents, retainUnavailableBoards } from './model.js';
 import { fitOfficeFrame, getOfficeBounds } from './officeFraming.js';
@@ -27,14 +29,32 @@ const noop = () => undefined;
 function statusLabel(status: ReconciledAgent['visualStatus']): string {
   switch (status) {
     case 'blocked':
-      return 'Blocked';
+      return 'Bloqué';
     case 'review':
-      return 'Review';
+      return 'À valider';
     case 'running':
-      return 'Running · heartbeat';
+      return 'Actif';
     case 'running-stale':
-      return 'Running · stale/unproven';
+      return 'Activité non confirmée';
   }
+}
+
+function primaryCard(agent: ReconciledAgent) {
+  const statuses =
+    agent.visualStatus === 'review'
+      ? ['review', 'in_review']
+      : agent.visualStatus === 'blocked'
+        ? ['blocked']
+        : ['running'];
+  const candidates = agent.cards.filter((card) => statuses.includes(card.status));
+  return (
+    candidates.find(
+      (card) =>
+        !card.sourceStale && (agent.visualStatus !== 'running' || card.heartbeat_state === 'live'),
+    ) ??
+    candidates[0] ??
+    agent.cards[0]
+  );
 }
 
 function syncOffice(office: OfficeState, agents: ReconciledAgent[]): void {
@@ -61,11 +81,48 @@ export default function HermesApp() {
   const [office, setOffice] = useState<OfficeState | null>(null);
   const [feed, setFeed] = useState<HermesFeed | null>(null);
   const [feedStale, setFeedStale] = useState(false);
+  const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [officeZoom, setOfficeZoom] = useState(2);
   const officeViewport = useRef<HTMLElement>(null);
   const panRef = useRef({ x: 0, y: 0 });
+  const badges = useRef(new Map<number, HTMLButtonElement>());
+
+  const positionBadges = useCallback(
+    ({
+      offsetX,
+      offsetY,
+      width,
+      height,
+    }: {
+      offsetX: number;
+      offsetY: number;
+      width: number;
+      height: number;
+    }) => {
+      if (!office || !width || !height) return;
+      for (const [id, badge] of badges.current) {
+        const character = office.characters.get(id);
+        if (!character) {
+          badge.hidden = true;
+          continue;
+        }
+        const sitting = character.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
+        const x = (offsetX + character.x * officeZoom) / width;
+        const feet = (offsetY + character.y * officeZoom) / height;
+        const head =
+          (offsetY + (character.y + sitting - TOOL_OVERLAY_VERTICAL_OFFSET) * officeZoom) / height;
+        badge.hidden = x < 0 || x > 1 || feet < 0 || head > 1;
+        if (badge.hidden) continue;
+        badge.style.setProperty('--badge-x', `${(x * 100).toFixed(2)}%`);
+        badge.style.setProperty('--badge-y', `${(head * 100).toFixed(2)}%`);
+        badge.toggleAttribute('data-sprite-hover', office.hoveredAgentId === id);
+      }
+    },
+    [office, officeZoom],
+  );
 
   const agents = useMemo(
     () =>
@@ -142,31 +199,39 @@ export default function HermesApp() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const lifetime = new AbortController();
     let timer: number | undefined;
     const refresh = async () => {
       try {
-        const response = await fetch('/api/hermes', { cache: 'no-store' });
-        if (!response.ok) throw new Error(`HTTP ${response.status.toString()}`);
-        const next = (await response.json()) as HermesFeed;
-        if (!cancelled) {
+        const next = await requestFeed(lifetime.signal);
+        if (!lifetime.signal.aborted) {
           setFeed((previous) => ({
             ...next,
             boards: retainUnavailableBoards(next.boards, previous?.boards ?? []),
           }));
+          if (next.boards.some((board) => board.source_state === 'ok')) {
+            const receivedAt = Date.now();
+            setLastGoodAt(receivedAt);
+            setNow(receivedAt);
+          }
           setFeedStale(false);
         }
       } catch {
-        if (!cancelled) setFeedStale(true);
+        if (!lifetime.signal.aborted) setFeedStale(true);
       } finally {
-        if (!cancelled) timer = window.setTimeout(refresh, 10_000);
+        if (!lifetime.signal.aborted) timer = window.setTimeout(refresh, POLL_INTERVAL_MS);
       }
     };
     void refresh();
     return () => {
-      cancelled = true;
+      lifetime.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
+  }, []);
+
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(tick);
   }, []);
 
   useEffect(() => {
@@ -185,6 +250,11 @@ export default function HermesApp() {
     }
   };
 
+  const closeDetails = () => {
+    setSelectedId(null);
+    if (office) office.selectedAgentId = null;
+  };
+
   return (
     <main className="hermes-shell">
       <header className="hermes-header">
@@ -192,13 +262,20 @@ export default function HermesApp() {
           <p className="hermes-kicker">READ-ONLY HERMES KANBAN</p>
           <h1>Agent office</h1>
         </div>
-        <div className={`hermes-source ${degraded ? 'is-stale' : ''}`} role="status">
-          <span />
-          {degraded
-            ? 'Source unavailable · data may be stale'
-            : feed
-              ? 'Live feed · refresh 10s'
-              : 'Connecting…'}
+        <div className={`hermes-source ${degraded ? 'is-stale' : ''}`}>
+          <div role="status">
+            <span className="hermes-source-dot" aria-hidden="true" />
+            {degraded
+              ? 'Source indisponible · données possiblement périmées'
+              : feed
+                ? 'Flux en direct'
+                : 'Connexion…'}
+          </div>
+          <small>
+            {lastGoodAt === null
+              ? 'Aucune mise à jour'
+              : `Dernière mise à jour : ${Math.max(0, Math.floor((now - lastGoodAt) / 1_000)).toString()} s`}
+          </small>
         </div>
       </header>
 
@@ -236,22 +313,45 @@ export default function HermesApp() {
               panRef={panRef}
               showAreas={false}
               activeAreaLabel={null}
+              onFrame={positionBadges}
             />
           ) : (
             <div className="hermes-loading">
               {assetError ? `Office unavailable: ${assetError}` : 'Loading native office assets…'}
             </div>
           )}
+          {office &&
+            agents.map((agent) => {
+              const card = primaryCard(agent);
+              const state = `${statusLabel(agent.visualStatus)}${card?.sourceStale && agent.visualStatus !== 'running-stale' ? ' · ancien' : ''}`;
+              return (
+                <button
+                  className={`hermes-agent-badge ${agent.visualStatus}`}
+                  type="button"
+                  key={agent.id}
+                  ref={(el) => {
+                    if (el) badges.current.set(agent.id, el);
+                    else badges.current.delete(agent.id);
+                  }}
+                  aria-pressed={selectedId === agent.id}
+                  aria-label={`${agent.assignee} · ${state}${card ? ` · ${card.title}` : ''}`}
+                  onClick={() => selectAgent(agent.id)}
+                >
+                  <span className="hermes-agent-label">
+                    {agent.visualStatus === 'blocked' && <b aria-hidden="true">!</b>}
+                    <strong>{agent.assignee}</strong>
+                  </span>
+                  <span className="hermes-agent-state">{state}</span>
+                  {card && <span className="hermes-agent-task">{card.title}</span>}
+                </button>
+              );
+            })}
         </section>
 
         <aside className={`hermes-detail ${selected ? 'is-open' : ''}`} aria-live="polite">
           {selected ? (
             <>
-              <button
-                className="hermes-close"
-                onClick={() => setSelectedId(null)}
-                aria-label="Close details"
-              >
+              <button className="hermes-close" onClick={closeDetails} aria-label="Close details">
                 ×
               </button>
               <p className="hermes-kicker">ASSIGNEE</p>

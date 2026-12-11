@@ -60,6 +60,8 @@ interface OfficeCanvasProps {
    *  character fires onClick (opens its terminal). Desktop keeps single-click
    *  focus with tap-again-to-deselect. */
   tapSelectsFirst?: boolean;
+  /** Optional DOM overlay synchronization after the same frame has been drawn. */
+  onFrame?: (frame: { offsetX: number; offsetY: number; width: number; height: number }) => void;
 }
 
 export function OfficeCanvas({
@@ -80,6 +82,7 @@ export function OfficeCanvas({
   showAreas,
   activeAreaLabel,
   tapSelectsFirst = false,
+  onFrame,
 }: OfficeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -210,6 +213,7 @@ export function OfficeCanvas({
           officeState.pets,
         );
         offsetRef.current = { x: offsetX, y: offsetY };
+        onFrame?.({ offsetX, offsetY, width: w, height: h });
 
         // Store delete/rotate button bounds for hit-testing
         deleteButtonBoundsRef.current = editorRender?.deleteButtonBounds ?? null;
@@ -242,6 +246,7 @@ export function OfficeCanvas({
     panRef,
     showAreas,
     activeAreaLabel,
+    onFrame,
   ]);
 
   // Convert CSS mouse coords to world (sprite pixel) coords
