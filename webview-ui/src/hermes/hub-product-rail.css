@@ -1,0 +1,120 @@
+.hub-room-layout {
+  --hub-product-rail-width: 64px;
+  display: grid;
+  grid-template-columns: var(--hub-product-rail-width) minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hub-room-layout__content {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hub-product-rail {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: var(--hub-product-rail-width);
+  min-width: 0;
+  height: 100%;
+  padding: 10px 6px;
+  overflow: visible;
+  border-right: 1px solid #e4e2f0;
+  background: #f1f0fa;
+  color: #5b5a66;
+  box-sizing: border-box;
+}
+
+.hub-product-rail__brand {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin-block-end: 4px;
+  color: #0a0816;
+  font: 800 17px/1 system-ui, sans-serif;
+  letter-spacing: -0.08em;
+}
+
+.hub-product-rail__item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
+.hub-product-rail__item svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-product-rail__item.is-active {
+  border-color: #e4e2f0;
+  background: #fff;
+  box-shadow: inset 3px 0 0 #8e87a9;
+  color: #44434d;
+}
+
+.hub-product-rail__item:is(:hover, :focus-visible) {
+  border-color: #d7d4e5;
+  background: #fff;
+  color: #34333b;
+}
+
+.hub-product-rail__item:focus-visible {
+  outline: 2px solid #6f6888;
+  outline-offset: 2px;
+}
+
+.hub-product-rail__tooltip {
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  inset-block-start: 50%;
+  z-index: 30;
+  width: max-content;
+  max-width: 12rem;
+  padding: 6px 8px;
+  translate: 0 -50%;
+  border: 1px solid #d7d4e5;
+  border-radius: 6px;
+  background: #fff;
+  color: #34333b;
+  box-shadow: 0 4px 14px rgb(45 43 57 / 14%);
+  opacity: 0;
+  pointer-events: none;
+  font: 600 13px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.hub-product-rail__item:is(:hover, :focus-visible) .hub-product-rail__tooltip {
+  opacity: 1 !important;
+}
+
+@media (max-width: 760px) {
+  .hub-room-layout {
+    --hub-product-rail-width: 52px;
+  }
+
+  .hub-product-rail {
+    padding-inline: 4px;
+  }
+}
