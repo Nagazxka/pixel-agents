@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { fitOfficeFrame, getOfficeBounds } from '../src/hermes/officeFraming.js';
+import {
+  fitOfficeFrame,
+  getOfficeBounds,
+  getOpenRoomExtraColumns,
+} from '../src/hermes/officeFraming.js';
 import { TileType } from '../src/office/types.js';
 
 const sample = {
@@ -17,6 +21,28 @@ const sample = {
 const bounds = getOfficeBounds(sample);
 
 describe('Hermes office framing', () => {
+  it.each([
+    [1360, 780, 1],
+    [390, 650, 3],
+    [667, 260, 2],
+    [3440, 1240, 1],
+  ])('fills the viewport width without cropping height (%i×%i at DPR %i)', (width, height, dpr) => {
+    const extra = getOpenRoomExtraColumns(bounds, width, height, dpr);
+    const expanded = { ...bounds, right: bounds.right + extra * 16 };
+    const frame = fitOfficeFrame(
+      { ...sample, cols: sample.cols + extra },
+      expanded,
+      width,
+      height,
+      dpr,
+      'full-width',
+    );
+    expect((expanded.right - expanded.left) * frame.zoom).toBeCloseTo(width * dpr);
+    expect((expanded.bottom - expanded.top) * frame.zoom).toBeLessThan(height * dpr);
+    if (width === 390) expect(extra).toBe(0);
+    else expect(extra).toBeGreaterThan(0);
+  });
+
   it.each([
     [1920, 900, 1],
     [390, 650, 3],

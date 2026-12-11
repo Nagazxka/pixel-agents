@@ -31,22 +31,43 @@ export function getOfficeBounds(layout: Room): Bounds {
   };
 }
 
+const frameGutter = (width: number, height: number) => Math.min(20, width * 0.045, height * 0.045);
+
+export function getOpenRoomExtraColumns(
+  bounds: Bounds,
+  width: number,
+  height: number,
+  dpr: number,
+): number {
+  const heightZoom =
+    ((height - 2 * frameGutter(width, height)) * dpr) / (bounds.bottom - bounds.top);
+  const maxTileWidth = Math.min(ZOOM_MAX, heightZoom) * TILE_SIZE;
+  return Math.min(
+    96,
+    Math.max(0, Math.ceil((width * dpr) / maxTileWidth) - (bounds.right - bounds.left) / TILE_SIZE),
+  );
+}
+
 export function fitOfficeFrame(
   layout: Grid,
   bounds: Bounds,
   width: number,
   height: number,
   dpr: number,
-  horizontal: 'center' | 'left' = 'center',
+  horizontal: 'center' | 'left' | 'full-width' = 'center',
 ) {
-  // Use device pixels like OfficeCanvas. A quarter step keeps each 16px tile
-  // on an integer device-pixel width without sacrificing too much usable space.
-  const gutter = Math.min(20, width * 0.045, height * 0.045);
+  // Use device pixels like OfficeCanvas. The open layout uses one uniform
+  // scale to meet both edges; the overview retains its quarter-step zoom.
+  const gutter = frameGutter(width, height);
+  const horizontalGutter = horizontal === 'full-width' ? 0 : gutter;
   const fit = Math.min(
-    ((width - 2 * gutter) * dpr) / Math.max(TILE_SIZE, bounds.right - bounds.left),
+    ((width - 2 * horizontalGutter) * dpr) / Math.max(TILE_SIZE, bounds.right - bounds.left),
     ((height - 2 * gutter) * dpr) / Math.max(TILE_SIZE, bounds.bottom - bounds.top),
   );
-  const zoom = Math.min(ZOOM_MAX, fit >= 0.25 ? Math.floor(fit * 4) / 4 : Math.max(0.01, fit));
+  const zoom = Math.min(
+    ZOOM_MAX,
+    horizontal === 'full-width' ? fit : fit >= 0.25 ? Math.floor(fit * 4) / 4 : Math.max(0.01, fit),
+  );
   return {
     zoom,
     pan: {

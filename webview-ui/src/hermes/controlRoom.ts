@@ -67,6 +67,31 @@ export function buildControlRoom(
   return { ...(mode === 'open' ? openWorkFloor(source) : source), furniture };
 }
 
+/** Widen the three aisles between workstation columns; never stretch a sprite. */
+export function expandOpenRoom(room: OfficeLayout, extra: number): OfficeLayout {
+  if (!extra) return room;
+  const cuts = [5, 10, 15].map((col, i) => ({
+    col,
+    added: Math.floor((extra + i) / 3),
+  }));
+  const shift = (col: number) =>
+    col + cuts.reduce((n, cut) => n + (col >= cut.col ? cut.added : 0), 0);
+  const indices = room.tiles.flatMap((_, i) => {
+    const col = i % room.cols;
+    const count = cuts.find((cut) => cut.col - 1 === col)?.added ?? 0;
+    return Array<number>(count + 1).fill(i);
+  });
+  return {
+    ...room,
+    cols: room.cols + extra,
+    tiles: indices.map((i) => room.tiles[i]),
+    tileColors: room.tileColors && indices.map((i) => room.tileColors?.[i] ?? null),
+    carpetTiles: room.carpetTiles && indices.map((i) => room.carpetTiles?.[i] ?? null),
+    areaTiles: room.areaTiles && indices.map((i) => room.areaTiles?.[i] ?? null),
+    furniture: room.furniture.map((item) => ({ ...item, col: shift(item.col) })),
+  };
+}
+
 /** A second instance gets its own seats, never a borrowed one across the aisle. */
 export function planSeats(
   agents: readonly Pick<ReconciledAgent, 'id' | 'assignee' | 'instanceId'>[],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildControlRoom, planSeats } from '../src/hermes/controlRoom.js';
+import { buildControlRoom, expandOpenRoom, planSeats } from '../src/hermes/controlRoom.js';
 import type { OfficeLayout } from '../src/office/types.js';
 import { TileType } from '../src/office/types.js';
 
@@ -22,6 +22,27 @@ const bots = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 describe('Hermes control room', () => {
+  it('widens by adding tiles and spreads all eight intact workstations', () => {
+    const base = buildControlRoom(layout, 'open');
+    const wide = expandOpenRoom(base, 12);
+    expect([wide.cols, wide.rows, wide.tiles.length]).toEqual([33, 22, 33 * 22]);
+    const desks = wide.furniture.filter((item) => item.type === 'DESK_FRONT');
+    expect(desks).toHaveLength(8);
+    expect(Math.max(...desks.map((desk) => desk.col))).toBe(28);
+    for (const desk of desks) {
+      const seatId = desk.uid.slice(0, -5);
+      expect(wide.furniture.find((item) => item.uid === seatId)).toMatchObject({
+        col: desk.col + 1,
+        row: desk.row + 2,
+      });
+      expect(wide.furniture.find((item) => item.uid === `${seatId}-pc`)).toMatchObject({
+        col: desk.col + 1,
+        row: desk.row,
+      });
+    }
+    expect(base.cols).toBe(21);
+  });
+
   it('unifies the work floor in single-room mode without changing the original, lounge or boundary', () => {
     const at = (col: number, row: number) => row * layout.cols + col;
     const tiles = Array(462).fill(TileType.VOID);

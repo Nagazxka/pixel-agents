@@ -18,11 +18,11 @@ import { setCarpetSprites } from '../office/sprites/carpetTiles.js';
 import { setCharacterTemplates } from '../office/sprites/spriteData.js';
 import { CharacterState, type OfficeLayout, TILE_SIZE } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
-import { buildControlRoom, planSeats, workstationIds } from './controlRoom.js';
+import { buildControlRoom, expandOpenRoom, planSeats, workstationIds } from './controlRoom.js';
 import { POLL_INTERVAL_MS, requestFeed } from './feed.js';
 import type { HermesFeed, ReconciledAgent } from './model.js';
 import { instanceId, listInstances, reconcileAgents, retainUnavailableBoards } from './model.js';
-import { fitOfficeFrame, getOfficeBounds } from './officeFraming.js';
+import { fitOfficeFrame, getOfficeBounds, getOpenRoomExtraColumns } from './officeFraming.js';
 import {
   groupWorkload,
   type WorkGroup,
@@ -212,19 +212,29 @@ export default function HermesApp() {
   useEffect(() => {
     const viewport = officeViewport.current;
     if (!room || !viewport) return;
-    const layout = splitRoom ? room.split : room.open;
-    if (room.office.getLayout() !== layout) room.office.rebuildFromLayout(layout);
-    const bounds = getOfficeBounds(layout);
+    const base = splitRoom ? room.split : room.open;
+    const baseBounds = getOfficeBounds(base);
+    let layout = base;
+    let bounds = baseBounds;
     const fit = () => {
-      const { width, height } = viewport.getBoundingClientRect();
+      const rect = viewport.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(rect.width * dpr) / dpr;
+      const height = Math.round(rect.height * dpr) / dpr;
       if (width <= 0 || height <= 0) return;
+      const extra = splitRoom ? 0 : getOpenRoomExtraColumns(baseBounds, width, height, dpr);
+      if (layout.cols !== base.cols + extra) {
+        layout = expandOpenRoom(base, extra);
+        bounds = getOfficeBounds(layout);
+      }
+      if (room.office.getLayout() !== layout) room.office.rebuildFromLayout(layout);
       const frame = fitOfficeFrame(
         layout,
         bounds,
         width,
         height,
-        window.devicePixelRatio || 1,
-        splitRoom ? 'center' : 'left',
+        dpr,
+        splitRoom ? 'center' : 'full-width',
       );
       panRef.current = frame.pan;
       setOfficeZoom(frame.zoom);
