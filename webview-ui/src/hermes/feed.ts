@@ -3,6 +3,7 @@ import type { HermesFeed } from './model.js';
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 const isText = (x: unknown): x is string => typeof x === 'string';
+const isNonEmpty = (x: unknown) => isText(x) && x.trim().length > 0;
 const isId = (x: unknown) => (isText(x) ? x.length > 0 : Number.isSafeInteger(x));
 const visualStates = ['blocked', 'review', 'running', 'running-stale'];
 const heartbeatStates = ['live', 'stale', 'unproven', 'not-applicable'];
@@ -24,6 +25,8 @@ export function parseFeed(value: unknown): HermesFeed {
         isRecord(board) &&
         isText(board.id) &&
         isText(board.label) &&
+        ((board.instance_id === undefined && board.instance_label === undefined) ||
+          (isNonEmpty(board.instance_id) && isNonEmpty(board.instance_label))) &&
         (board.source_state === 'ok' || board.source_state === 'unavailable') &&
         (board.message === null || isText(board.message)) &&
         Array.isArray(board.agents) &&

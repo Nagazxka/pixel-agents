@@ -34,6 +34,16 @@ const board: HermesBoard = {
 };
 
 describe('reconcileAgents', () => {
+  it('does not merge identical assignées or overwrite same numeric IDs across instances', () => {
+    const agents = reconcileAgents([
+      { ...board, instance_id: 'a', instance_label: 'Instance A' },
+      { ...board, id: 'beta', instance_id: 'b', instance_label: 'Instance B' },
+    ]);
+    expect(agents).toHaveLength(2);
+    expect(agents.map((entry) => entry.instanceId)).toEqual(['a', 'b']);
+    expect(new Set(agents.map((entry) => entry.id)).size).toBe(2);
+    expect(agents.every((entry) => entry.cards.length === 2)).toBe(true);
+  });
   it('retains the last board on failure, but never animates its stale work as active', () => {
     const failed: HermesBoard = { ...board, source_state: 'unavailable', agents: [] };
     const merged = retainUnavailableBoards([failed], [board]);

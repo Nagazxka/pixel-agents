@@ -6,7 +6,7 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from pilot.hermes_server import BoardConfig, PilotServer, build_feed, resolve_static_path
+from pilot.hermes_server import BoardConfig, PilotServer, build_feed, configure_instances, resolve_static_path
 
 
 def make_board(path: Path) -> None:
@@ -53,6 +53,23 @@ def make_board(path: Path) -> None:
 
 
 class FeedTests(unittest.TestCase):
+    def test_explicit_instance_namespaces_keep_homonyms_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.db", Path(tmp) / "b.db"
+            make_board(a)
+            make_board(b)
+            boards = [BoardConfig("alpha", "Alpha", a), BoardConfig("beta", "Beta", b)]
+            def identity(configs):
+                return [(board["instance_id"], board["instance_label"], next(agent["avatar_id"] for agent in board["agents"] if agent["assignee"] == "seo")) for board in build_feed(configs, now=1000)["boards"]]
+            legacy = identity(boards)
+            self.assertEqual(legacy[0], legacy[1])
+            explicit = identity(configure_instances(boards, ["beta=remote-2=Instance B"]))
+            self.assertEqual(explicit[0], legacy[0])
+            self.assertEqual(explicit[1][:2], ("remote-2", "Instance B"))
+            self.assertNotEqual(explicit[1][2], explicit[0][2])
+            with self.assertRaisesRegex(ValueError, "unknown workspace"):
+                configure_instances(boards, ["other=remote-2=Instance B"])
+
     def test_preview_rejects_non_local_host_and_alternate_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

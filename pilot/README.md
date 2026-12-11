@@ -33,6 +33,16 @@ Workspace argument format:
 ID=DISPLAY LABEL=/absolute/path/to/kanban.db
 ```
 
+An installation can contain several boards. By default they share the `local` instance. To show separately provisioned Hermes data sources in distinct islands, provide explicit membership for each non-default board:
+
+```bash
+--workspace-instance 'board-b=instance-b=Instance B'
+```
+
+Boards with the same instance ID must use the same display label. Workspace IDs must still be unique across the pilot. This configuration reads only the existing allowlisted local SQLite paths; it does not connect to a remote host, import a database, or discover agents. The same bot name can appear in separate instances without mixing its cards.
+
+The overview shows two islands of four workstations. Focus mode uses all eight for the selected instance and is automatic on compact screens or when more than two instances are configured. Bots without a workstation remain inspectable in the roster. Selecting a bot opens its detail beside the room on desktop (below in portrait); closing it returns the full scene width.
+
 ## Tests
 
 ```bash

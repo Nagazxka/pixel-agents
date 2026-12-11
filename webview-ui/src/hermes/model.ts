@@ -27,6 +27,8 @@ export interface HermesAgent {
 export interface HermesBoard {
   id: string;
   label: string;
+  instance_id?: string;
+  instance_label?: string;
   source_state: 'ok' | 'unavailable';
   message: string | null;
   agents: HermesAgent[];
@@ -41,9 +43,21 @@ export interface HermesFeed {
 export interface ReconciledAgent {
   id: number;
   assignee: string;
+  instanceId: string;
   active: boolean;
   visualStatus: HermesVisualStatus;
   cards: HermesCard[];
+}
+
+export const instanceId = (board: HermesBoard) => board.instance_id ?? 'local';
+
+export function listInstances(boards: readonly HermesBoard[]) {
+  const instances = new Map<string, { id: string; label: string }>();
+  for (const board of boards) {
+    const id = instanceId(board);
+    instances.set(id, { id, label: board.instance_label ?? 'Hermes local' });
+  }
+  return [...instances.values()];
 }
 
 const statusRank: Record<HermesVisualStatus, number> = {
@@ -59,16 +73,21 @@ export function retainUnavailableBoards(
 ): HermesBoard[] {
   return next.map((board) => {
     if (board.source_state === 'ok') return board;
-    const cached = previous.find((item) => item.id === board.id);
+    const cached = previous.find(
+      (item) => item.id === board.id && instanceId(item) === instanceId(board),
+    );
     return cached ? { ...board, agents: cached.agents } : board;
   });
 }
 
 export function reconcileAgents(boards: HermesBoard[]): ReconciledAgent[] {
   const agents = new Map<string, ReconciledAgent>();
+  const usedIds = new Set<number>();
   for (const board of boards) {
+    const scope = instanceId(board);
     for (const source of board.agents) {
-      const existing = agents.get(source.assignee);
+      const key = JSON.stringify([scope, source.assignee]);
+      const existing = agents.get(key);
       const stale = board.source_state === 'unavailable';
       const active = !stale && source.running_proven;
       const visualStatus =
@@ -82,9 +101,13 @@ export function reconcileAgents(boards: HermesBoard[]): ReconciledAgent[] {
           stale && card.heartbeat_state === 'live' ? ('stale' as const) : card.heartbeat_state,
       }));
       if (!existing) {
-        agents.set(source.assignee, {
-          id: source.avatar_id,
+        let id = source.avatar_id;
+        while (usedIds.has(id)) id = id === Number.MAX_SAFE_INTEGER ? 0 : id + 1;
+        usedIds.add(id);
+        agents.set(key, {
+          id,
           assignee: source.assignee,
+          instanceId: scope,
           active,
           visualStatus,
           cards,

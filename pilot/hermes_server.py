@@ -7,10 +7,11 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import re
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,10 +27,13 @@ class BoardConfig:
     id: str
     label: str
     db_path: Path
+    instance_id: str = "local"
+    instance_label: str = "Hermes local"
 
 
-def _avatar_id(assignee: str) -> int:
-    digest = hashlib.sha256(assignee.encode("utf-8")).digest()
+def _avatar_id(assignee: str, instance_id: str) -> int:
+    key = assignee if instance_id == "local" else f"{instance_id}\0{assignee}"
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF or 1
 
 
@@ -73,6 +77,8 @@ def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[s
     base: dict[str, Any] = {
         "id": config.id,
         "label": config.label,
+        "instance_id": config.instance_id,
+        "instance_label": config.instance_label,
         "source_state": "unavailable",
         "message": "Board unavailable",
         "agents": [],
@@ -127,7 +133,7 @@ def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[s
             visual = "running-stale"
         agents.append(
             {
-                "avatar_id": _avatar_id(assignee),
+                "avatar_id": _avatar_id(assignee, config.instance_id),
                 "assignee": assignee,
                 "visual_status": visual,
                 "running_proven": live,
@@ -260,19 +266,45 @@ def _parse_workspace(value: str) -> BoardConfig:
     return BoardConfig(board_id, label, path)
 
 
+def configure_instances(boards: list[BoardConfig], specifications: Iterable[str]) -> list[BoardConfig]:
+    known = {board.id for board in boards}
+    mappings: dict[str, tuple[str, str]] = {}
+    for spec in specifications:
+        parts = spec.split("=", 2)
+        if len(parts) != 3 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", parts[1]) or not parts[2].strip():
+            raise ValueError("workspace instance must be BOARD=INSTANCE_ID=LABEL")
+        board_id, instance_id, label = parts
+        if board_id not in known:
+            raise ValueError(f"unknown workspace: {board_id}")
+        if board_id in mappings:
+            raise ValueError(f"workspace instance assigned twice: {board_id}")
+        mappings[board_id] = instance_id, label.strip()
+    result = []
+    labels: dict[str, str] = {}
+    for board in boards:
+        instance_id, label = mappings.get(board.id, (board.instance_id, board.instance_label))
+        if labels.setdefault(instance_id, label) != label:
+            raise ValueError(f"inconsistent labels for instance: {instance_id}")
+        result.append(replace(board, instance_id=instance_id, instance_label=label))
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=Path("dist/webview"))
     parser.add_argument("--workspace", action="append", type=_parse_workspace, required=True)
+    parser.add_argument("--workspace-instance", action="append", default=[], metavar="BOARD=INSTANCE_ID=LABEL")
     parser.add_argument("--host", choices=["127.0.0.1"], default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--heartbeat-seconds", type=int, default=45)
     args = parser.parse_args()
     if not args.dist.is_dir():
         parser.error(f"compiled dist does not exist: {args.dist}")
-    server = PilotServer(
-        (args.host, args.port), args.dist, args.workspace, max(1, args.heartbeat_seconds)
-    )
+    try:
+        boards = configure_instances(args.workspace, args.workspace_instance)
+    except ValueError as exc:
+        parser.error(str(exc))
+    server = PilotServer((args.host, args.port), args.dist, boards, max(1, args.heartbeat_seconds))
     print(f"Hermes pilot: http://{args.host}:{server.server_port}/hermes")
     try:
         server.serve_forever()

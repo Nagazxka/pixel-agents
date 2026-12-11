@@ -550,7 +550,19 @@
   }
 
   .hermes-agent-badge {
-    --badge-edge: min(23%, 6.5rem);
+    --badge-edge: 7%;
+    display: flex;
+    align-items: center;
+    gap: 0.25em;
+    inset-block-start: max(1.3rem, var(--badge-y, 50%));
+    padding: 0.15em 0.35em;
+    max-inline-size: var(--compact-badge-width, 14%);
+    font-size: 0.64rem;
+  }
+
+  .hermes-badge-marks {
+    display: flex;
+    gap: 0.12em;
   }
 
   .hermes-detail {
@@ -593,8 +605,21 @@
 
 /* Preserve vertical room on a short phone turned sideways. */
 @media (max-width: 50em) and (max-height: 31em) and (orientation: landscape) {
-  .hermes-stage,
-  .hermes-stage:has(.hermes-detail.is-open) {
+  .hermes-header {
+    align-items: center;
+    padding-block: 0.25rem;
+  }
+
+  .hermes-source small {
+    display: none;
+  }
+
+  .hermes-sources .hermes-board-strip,
+  .hermes-sources .hermes-board {
+    padding-block: 0.12rem;
+  }
+
+  .hermes-stage.is-inspecting:has(.hermes-detail.is-open) {
     grid-template-columns: minmax(0, 1fr) 36%;
     grid-template-rows: minmax(0, 1fr) auto;
   }
@@ -615,4 +640,91 @@
     flex-direction: column;
     max-height: 24dvh;
   }
+}
+
+.hermes-sources {
+  min-width: 0;
+}
+
+.hermes-instance-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 1.1%;
+  overflow: auto;
+  border-bottom: 0.0625rem solid var(--color-border);
+}
+
+.hermes-instance-strip button,
+.hermes-zone-sign {
+  padding: 0.2em 0.55em;
+  border: 0.0625rem solid var(--color-border);
+  border-radius: 0.22rem;
+  color: var(--color-text);
+  background: #181a2b;
+  font:
+    650 0.75rem / 1.2 system-ui,
+    sans-serif;
+}
+
+.hermes-instance-strip button {
+  flex: 0 0 auto;
+  max-inline-size: 80%;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.hermes-instance-strip button[aria-pressed='true'] {
+  border-color: var(--hermes-blue);
+  background: #27354b;
+}
+
+.hermes-zone-sign {
+  position: absolute;
+  z-index: 1;
+  inset: var(--zone-y, 0%) auto auto var(--zone-x, 50%);
+  translate: -50% -70%;
+  max-inline-size: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  border-color: #ebc292;
+}
+
+.hermes-zone-sign.zone-1 {
+  border-color: var(--hermes-blue);
+}
+
+.hermes-detail .hermes-detail-scope {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+}
+
+/* No reserved sidebar while surveying the whole room. */
+.hermes-stage:not(.is-inspecting) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.hermes-stage:not(.is-inspecting) .hermes-office {
+  grid-area: 1 / 1;
+}
+.hermes-stage:not(.is-inspecting) .hermes-detail {
+  display: none;
+}
+.hermes-stage:not(.is-inspecting) .hermes-roster {
+  grid-area: 2 / 1;
+  flex-direction: row;
+  max-height: 22dvh;
+}
+
+.hermes-stage:not(.is-inspecting) .hermes-avatar {
+  min-inline-size: min(28%, 8rem);
+}
+.hermes-overflow {
+  align-self: center;
+  flex: 0 0 auto;
+  max-width: 60%;
+  color: var(--hermes-amber);
 }
