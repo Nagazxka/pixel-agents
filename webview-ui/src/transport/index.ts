@@ -11,7 +11,11 @@ function createTransport(): MessageTransport {
   }
   // The Hermes pilot is a compiled, read-only projection. It deliberately has
   // no WebSocket route and must not probe the standalone control channel.
-  if (window.location.pathname === '/hermes' || window.location.pathname === '/hermes/') {
+  if (
+    import.meta.env.MODE === 'hub-room' ||
+    window.location.pathname === '/hermes' ||
+    window.location.pathname === '/hermes/'
+  ) {
     return {
       send: () => undefined,
       onMessage: () => () => undefined,

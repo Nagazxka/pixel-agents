@@ -38,6 +38,17 @@ afterEach(() => {
 });
 
 describe('Hermes feed boundary', () => {
+  it('reads the protected same-origin module feed and classifies denied sessions', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(
+      feed.requestFeed(new AbortController().signal, 50, './feed'),
+    ).rejects.toBeInstanceOf(feed.FeedAccessError);
+    expect(fetch).toHaveBeenCalledWith(
+      './feed',
+      expect.objectContaining({ credentials: 'same-origin', redirect: 'error' }),
+    );
+  });
   it('accepts a complete snapshot', () => expect(feed.parseFeed(valid)).toEqual(valid));
   it('rejects malformed or empty board lists', () => {
     expect(() => feed.parseFeed({ ...valid, boards: {} })).toThrow();

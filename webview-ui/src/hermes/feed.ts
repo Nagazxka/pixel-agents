@@ -58,14 +58,27 @@ export function parseFeed(value: unknown): HermesFeed {
   return value as unknown as HermesFeed;
 }
 
-export async function requestFeed(lifetime: AbortSignal, timeoutMs = 5_000): Promise<HermesFeed> {
+export class FeedAccessError extends Error {}
+
+export async function requestFeed(
+  lifetime: AbortSignal,
+  timeoutMs = 5_000,
+  endpoint = '/api/hermes',
+): Promise<HermesFeed> {
   const controller = new AbortController();
   const cancel = () => controller.abort(lifetime.reason);
   if (lifetime.aborted) cancel();
   else lifetime.addEventListener('abort', cancel, { once: true });
   const timeout = setTimeout(() => controller.abort(new Error('Hermes feed timed out')), timeoutMs);
   try {
-    const response = await fetch('/api/hermes', { cache: 'no-store', signal: controller.signal });
+    const response = await fetch(endpoint, {
+      cache: 'no-store',
+      signal: controller.signal,
+      credentials: 'same-origin',
+      redirect: 'error',
+    });
+    if (response.status === 401 || response.status === 403)
+      throw new FeedAccessError('Hermes feed access denied');
     if (!response.ok) throw new Error(`HTTP ${response.status.toString()}`);
     return parseFeed(await response.json());
   } finally {

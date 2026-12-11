@@ -19,7 +19,7 @@ import { setCharacterTemplates } from '../office/sprites/spriteData.js';
 import { CharacterState, type OfficeLayout, TILE_SIZE } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
 import { buildControlRoom, expandOpenRoom, planSeats, workstationIds } from './controlRoom.js';
-import { POLL_INTERVAL_MS, requestFeed } from './feed.js';
+import { FeedAccessError, POLL_INTERVAL_MS, requestFeed } from './feed.js';
 import type { HermesFeed, ReconciledAgent } from './model.js';
 import { instanceId, listInstances, reconcileAgents, retainUnavailableBoards } from './model.js';
 import { fitOfficeFrame, getOfficeBounds, getOpenRoomExtraColumns } from './officeFraming.js';
@@ -94,7 +94,7 @@ function syncOffice(
   }
 }
 
-export default function HermesApp() {
+export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoint?: string }) {
   const [room, setRoom] = useState<{
     office: OfficeState;
     open: OfficeLayout;
@@ -103,6 +103,7 @@ export default function HermesApp() {
   const office = room?.office ?? null;
   const [feed, setFeed] = useState<HermesFeed | null>(null);
   const [feedStale, setFeedStale] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -294,7 +295,7 @@ export default function HermesApp() {
     let timer: number | undefined;
     const refresh = async () => {
       try {
-        const next = await requestFeed(lifetime.signal);
+        const next = await requestFeed(lifetime.signal, 5_000, feedEndpoint);
         if (!lifetime.signal.aborted) {
           setFeed((previous) => ({
             ...next,
@@ -306,9 +307,17 @@ export default function HermesApp() {
             setNow(receivedAt);
           }
           setFeedStale(false);
+          setAccessDenied(false);
         }
-      } catch {
-        if (!lifetime.signal.aborted) setFeedStale(true);
+      } catch (error) {
+        if (lifetime.signal.aborted) return;
+        if (error instanceof FeedAccessError) {
+          setFeed(null);
+          setLastGoodAt(null);
+          setSelectedId(null);
+          setAccessDenied(true);
+        }
+        setFeedStale(true);
       } finally {
         if (!lifetime.signal.aborted) timer = window.setTimeout(refresh, POLL_INTERVAL_MS);
       }
@@ -318,7 +327,7 @@ export default function HermesApp() {
       lifetime.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, []);
+  }, [feedEndpoint]);
 
   useEffect(() => {
     const tick = window.setInterval(() => setNow(Date.now()), 1_000);
@@ -363,11 +372,13 @@ export default function HermesApp() {
         <div className={`hermes-source ${degraded ? 'is-stale' : ''}`}>
           <div role="status">
             <span className="hermes-source-dot" aria-hidden="true" />
-            {degraded
-              ? 'Source indisponible · données possiblement périmées'
-              : feed
-                ? 'Flux en direct'
-                : 'Connexion…'}
+            {accessDenied
+              ? 'Accès refusé · reconnecte-toi au Hub'
+              : degraded
+                ? 'Source indisponible · données possiblement périmées'
+                : feed
+                  ? 'Flux en direct'
+                  : 'Connexion…'}
           </div>
           <small>
             {lastGoodAt === null
@@ -420,7 +431,7 @@ export default function HermesApp() {
                 </span>
               </div>
             ))}
-          {!feed && feedStale && (
+          {!feed && feedStale && !accessDenied && (
             <div className="hermes-board unavailable">Feed unavailable · no data loaded</div>
           )}
         </section>

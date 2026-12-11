@@ -110,7 +110,7 @@ function browserMockAssetsPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [tailwindcss(), react(), browserMockAssetsPlugin()],
   server: {
     // Dev-only: allow reaching `vite --host` from another device on a
@@ -118,8 +118,11 @@ export default defineConfig({
     allowedHosts: ['.ts.net'],
   },
   build: {
-    outDir: '../dist/webview',
+    outDir: mode === 'hub-room' ? '../dist/hub-room' : '../dist/webview',
     emptyOutDir: true,
+    ...(mode === 'hub-room'
+      ? { rollupOptions: { input: path.resolve(__dirname, 'hermes-room.html') } }
+      : {}),
   },
   base: './',
-});
+}));
