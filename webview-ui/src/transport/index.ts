@@ -9,6 +9,18 @@ function createTransport(): MessageTransport {
   if (!isBrowserRuntime) {
     return new PostMessageTransport();
   }
+  // The Hermes pilot is a compiled, read-only projection. It deliberately has
+  // no WebSocket route and must not probe the standalone control channel.
+  if (window.location.pathname === '/hermes' || window.location.pathname === '/hermes/') {
+    return {
+      send: () => undefined,
+      onMessage: () => () => undefined,
+      ready: Promise.resolve(),
+      state: 'connected',
+      onStateChange: () => () => undefined,
+      dispose: () => undefined,
+    };
+  }
   // Standalone browser: connect via WebSocket to the same host serving the SPA.
   // The server token rides the handshake query when this page was opened from
   // the tokened URL the CLI printed — that is what makes the session privileged

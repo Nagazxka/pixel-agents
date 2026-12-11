@@ -19,7 +19,7 @@ import {
 import type { AssetIndex, CatalogEntry } from '../../core/src/assets/types.ts';
 import { DEFAULT_CHARACTER_PROFILES } from '../../core/src/defaultCharacterProfiles.ts';
 
-interface MockPayload {
+export interface BrowserAssetPayload {
   floorSprites: string[][][];
   wallSets: string[][][][];
   carpetSets: string[][][][];
@@ -30,7 +30,7 @@ interface MockPayload {
 
 // ── Module-level state ─────────────────────────────────────────────────────────
 
-let mockPayload: MockPayload | null = null;
+let mockPayload: BrowserAssetPayload | null = null;
 
 // ── PNG decode helpers (browser fallback) ───────────────────────────────────
 
@@ -147,7 +147,7 @@ async function decodeFurnitureFromPng(
  * Fetches all pre-decoded assets from the Vite dev server and stores them
  * for dispatchMockMessages().
  */
-export async function initBrowserMock(): Promise<void> {
+export async function initBrowserMock(): Promise<BrowserAssetPayload> {
   console.log('[BrowserMock] Loading assets...');
 
   const base = import.meta.env.BASE_URL; // '/' in dev, '/sub/' with a subpath, './' in production
@@ -207,6 +207,7 @@ export async function initBrowserMock(): Promise<void> {
   console.log(
     `[BrowserMock] Ready (${hasDecoded ? 'decoded-json' : 'browser-png-decode'}) — ${floorSprites.length} floors, ${wallSets.length} wall sets, ${carpetSets.length} carpets, ${catalog.length} furniture items`,
   );
+  return mockPayload;
 }
 
 /**
