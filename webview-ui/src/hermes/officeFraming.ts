@@ -1,5 +1,5 @@
 import { ZOOM_MAX } from '../constants.js';
-import { type OfficeLayout,TILE_SIZE, TileType } from '../office/types.js';
+import { type OfficeLayout, TILE_SIZE, TileType } from '../office/types.js';
 
 type Grid = Pick<OfficeLayout, 'cols' | 'rows'>;
 type Room = Grid & { tiles: readonly number[]; furniture: readonly { col: number; row: number }[] };
@@ -37,6 +37,7 @@ export function fitOfficeFrame(
   width: number,
   height: number,
   dpr: number,
+  horizontal: 'center' | 'left' = 'center',
 ) {
   // Use device pixels like OfficeCanvas. A quarter step keeps each 16px tile
   // on an integer device-pixel width without sacrificing too much usable space.
@@ -49,7 +50,10 @@ export function fitOfficeFrame(
   return {
     zoom,
     pan: {
-      x: ((layout.cols * TILE_SIZE - bounds.left - bounds.right) * zoom) / 2,
+      x:
+        horizontal === 'left'
+          ? gutter * dpr - (width * dpr - layout.cols * TILE_SIZE * zoom) / 2 - bounds.left * zoom
+          : ((layout.cols * TILE_SIZE - bounds.left - bounds.right) * zoom) / 2,
       y: ((layout.rows * TILE_SIZE - bounds.top - bounds.bottom) * zoom) / 2,
     },
   };

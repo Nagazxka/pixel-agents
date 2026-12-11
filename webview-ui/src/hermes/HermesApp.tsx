@@ -95,7 +95,12 @@ function syncOffice(
 }
 
 export default function HermesApp() {
-  const [office, setOffice] = useState<OfficeState | null>(null);
+  const [room, setRoom] = useState<{
+    office: OfficeState;
+    open: OfficeLayout;
+    split: OfficeLayout;
+  } | null>(null);
+  const office = room?.office ?? null;
   const [feed, setFeed] = useState<HermesFeed | null>(null);
   const [feedStale, setFeedStale] = useState(false);
   const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
@@ -174,6 +179,7 @@ export default function HermesApp() {
     instances.find((instance) => instance.id === scope) ??
     (!canOverview ? instances[0] : undefined);
   const areas = useMemo(() => (focus ? [focus] : instances), [focus, instances]);
+  const splitRoom = areas.length === 2;
   const visibleAgents = useMemo(
     () => (focus ? agents.filter((agent) => agent.instanceId === focus.id) : agents),
     [agents, focus],
@@ -205,13 +211,21 @@ export default function HermesApp() {
 
   useEffect(() => {
     const viewport = officeViewport.current;
-    if (!office || !viewport) return;
-    const layout = office.getLayout();
+    if (!room || !viewport) return;
+    const layout = splitRoom ? room.split : room.open;
+    if (room.office.getLayout() !== layout) room.office.rebuildFromLayout(layout);
     const bounds = getOfficeBounds(layout);
     const fit = () => {
       const { width, height } = viewport.getBoundingClientRect();
       if (width <= 0 || height <= 0) return;
-      const frame = fitOfficeFrame(layout, bounds, width, height, window.devicePixelRatio || 1);
+      const frame = fitOfficeFrame(
+        layout,
+        bounds,
+        width,
+        height,
+        window.devicePixelRatio || 1,
+        splitRoom ? 'center' : 'left',
+      );
       panRef.current = frame.pan;
       setOfficeZoom(frame.zoom);
     };
@@ -223,7 +237,7 @@ export default function HermesApp() {
       observer.disconnect();
       window.removeEventListener('resize', fit);
     };
-  }, [office]);
+  }, [room, splitRoom]);
 
   useEffect(() => {
     let cancelled = false;
@@ -235,12 +249,14 @@ export default function HermesApp() {
         setCarpetSprites(assets.carpetSets);
         buildDynamicCatalog({ catalog: assets.furnitureCatalog, sprites: assets.furnitureSprites });
         if (!assets.layout) throw new Error('Carte du bureau introuvable');
-        const layout = buildControlRoom(migrateLayoutColors(assets.layout as OfficeLayout));
-        const room = new OfficeState(layout);
-        if (workstationIds.some((id) => room.seatWorkstations.get(id) !== `${id}-pc`)) {
+        const source = migrateLayoutColors(assets.layout as OfficeLayout);
+        const open = buildControlRoom(source, 'open');
+        const split = buildControlRoom(source, 'split');
+        const office = new OfficeState(open);
+        if (workstationIds.some((id) => office.seatWorkstations.get(id) !== `${id}-pc`)) {
           throw new Error('Postes du bureau incomplets');
         }
-        setOffice(room);
+        setRoom({ office, open, split });
       })
       .catch((error: unknown) => {
         if (!cancelled) setAssetError(error instanceof Error ? error.message : String(error));
@@ -428,7 +444,7 @@ export default function HermesApp() {
             </div>
           )}
           {office &&
-            areas.length === 2 &&
+            splitRoom &&
             areas.map((area, index) => (
               <span
                 className={`hermes-zone-sign zone-${index.toString()}`}

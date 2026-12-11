@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildControlRoom, planSeats } from '../src/hermes/controlRoom.js';
 import type { OfficeLayout } from '../src/office/types.js';
+import { TileType } from '../src/office/types.js';
 
 const layout: OfficeLayout = {
   version: 1,
@@ -21,6 +22,39 @@ const bots = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 describe('Hermes control room', () => {
+  it('unifies the work floor in single-room mode without changing the original, lounge or boundary', () => {
+    const at = (col: number, row: number) => row * layout.cols + col;
+    const tiles = Array(462).fill(TileType.VOID);
+    const wood = { h: 25, s: 48, b: -43, c: -88 };
+    const tileColors = Array(462).fill(null);
+    for (let row = 10; row <= 20; row++) {
+      for (let col = 0; col <= 19; col++) {
+        tiles[at(col, row)] =
+          row === 10 || col === 0 || col === 19 || col === 10
+            ? TileType.WALL
+            : col < 10
+              ? TileType.FLOOR_7
+              : row < 19
+                ? TileType.FLOOR_1
+                : TileType.FLOOR_9;
+      }
+    }
+    tileColors[at(9, 12)] = wood;
+    const source = { ...layout, tiles, tileColors };
+    const open = buildControlRoom(source, 'open');
+    for (const col of [9, 10, 11]) expect(open.tiles[at(col, 12)]).toBe(TileType.FLOOR_7);
+    expect(open.tileColors?.[at(10, 12)]).toEqual(wood);
+    expect(open.tileColors?.[at(11, 12)]).toEqual(wood);
+    expect(open.tiles[at(10, 19)]).toBe(TileType.FLOOR_7);
+    expect(open.tiles[at(11, 19)]).toBe(TileType.FLOOR_9);
+    expect(open.tiles[at(19, 12)]).toBe(TileType.WALL);
+    expect(open.tiles[at(10, 10)]).toBe(TileType.WALL);
+    expect(open.furniture.filter((f) => f.type === 'PC_FRONT_OFF')).toHaveLength(8);
+    expect(buildControlRoom(source, 'split').tiles).toEqual(tiles);
+    expect(source.tiles[at(10, 12)]).toBe(TileType.WALL);
+    expect(source.tileColors[at(11, 12)]).toBeNull();
+  });
+
   it('replaces the large lounge without expanding or mutating the source map', () => {
     const room = buildControlRoom(layout);
     expect([room.cols, room.rows]).toEqual([21, 22]);

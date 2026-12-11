@@ -1,4 +1,5 @@
 import type { OfficeLayout, PlacedFurniture } from '../office/types.js';
+import { TileType } from '../office/types.js';
 import type { ReconciledAgent } from './model.js';
 
 const stations = [
@@ -17,8 +18,38 @@ const decoration =
 
 export const workstationIds = stations.map(({ id }) => id);
 
-/** A furnished variant of the bundled 21×22 office, used only in /hermes. */
-export function buildControlRoom(source: OfficeLayout): OfficeLayout {
+/** Remove the bundled map's internal partition, leaving the outer walls and lounge intact. */
+function openWorkFloor(source: OfficeLayout): OfficeLayout {
+  if (source.cols !== 21 || source.rows !== 22) return source;
+  const at = (col: number, row: number) => row * source.cols + col;
+  if (
+    source.tiles[at(9, 12)] !== TileType.FLOOR_7 ||
+    source.tiles[at(10, 12)] !== TileType.WALL ||
+    source.tiles[at(11, 12)] !== TileType.FLOOR_1
+  )
+    return source;
+
+  const tiles = [...source.tiles];
+  const tileColors = source.tileColors?.slice();
+  for (let row = 11; row <= 20; row++) {
+    const sample = at(9, row);
+    for (let col = 10; col <= 18; col++) {
+      const index = at(col, row);
+      const tile = source.tiles[index];
+      if (col === 10 || tile === TileType.FLOOR_1) {
+        tiles[index] = source.tiles[sample];
+        if (tileColors) tileColors[index] = source.tileColors?.[sample] ?? null;
+      }
+    }
+  }
+  return { ...source, tiles, ...(tileColors ? { tileColors } : {}) };
+}
+
+/** Furnished variants of the bundled office, used only in /hermes. */
+export function buildControlRoom(
+  source: OfficeLayout,
+  mode: 'open' | 'split' = 'split',
+): OfficeLayout {
   const furniture: PlacedFurniture[] = source.furniture.filter((item) =>
     decoration.test(item.type),
   );
@@ -33,7 +64,7 @@ export function buildControlRoom(source: OfficeLayout): OfficeLayout {
     { uid: 'hermes-rest-sofa', type: 'SOFA_FRONT', col: 13, row: 19 },
     { uid: 'hermes-rest-table', type: 'COFFEE_TABLE', col: 16, row: 19 },
   );
-  return { ...source, furniture };
+  return { ...(mode === 'open' ? openWorkFloor(source) : source), furniture };
 }
 
 /** A second instance gets its own seats, never a borrowed one across the aisle. */
