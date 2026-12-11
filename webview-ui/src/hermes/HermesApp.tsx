@@ -19,6 +19,7 @@ import type { OfficeLayout } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
 import type { HermesFeed, ReconciledAgent } from './model.js';
 import { reconcileAgents, retainUnavailableBoards } from './model.js';
+import { fitOfficeFrame, getOfficeBounds } from './officeFraming.js';
 
 const editorState = new EditorState();
 const noop = () => undefined;
@@ -62,6 +63,8 @@ export default function HermesApp() {
   const [feedStale, setFeedStale] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
+  const [officeZoom, setOfficeZoom] = useState(2);
+  const officeViewport = useRef<HTMLElement>(null);
   const panRef = useRef({ x: 0, y: 0 });
 
   const agents = useMemo(
@@ -80,6 +83,28 @@ export default function HermesApp() {
   useEffect(() => {
     document.title = 'Hermes Kanban · Pixel Agents';
   }, []);
+
+  useEffect(() => {
+    const viewport = officeViewport.current;
+    if (!office || !viewport) return;
+    const layout = office.getLayout();
+    const bounds = getOfficeBounds(layout);
+    const fit = () => {
+      const { width, height } = viewport.getBoundingClientRect();
+      if (width <= 0 || height <= 0) return;
+      const frame = fitOfficeFrame(layout, bounds, width, height, window.devicePixelRatio || 1);
+      panRef.current = frame.pan;
+      setOfficeZoom(frame.zoom);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(viewport);
+    window.addEventListener('resize', fit);
+    fit();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, [office]);
 
   useEffect(() => {
     let cancelled = false;
@@ -154,7 +179,10 @@ export default function HermesApp() {
 
   const selectAgent = (id: number) => {
     setSelectedId(id);
-    office?.selectAndFollow(id);
+    if (office?.characters.has(id)) {
+      office.selectedAgentId = id;
+      office.breakCameraFollow();
+    }
   };
 
   return (
@@ -189,7 +217,7 @@ export default function HermesApp() {
       </section>
 
       <div className="hermes-stage">
-        <section className="hermes-office" aria-label="Pixel Agents office">
+        <section ref={officeViewport} className="hermes-office" aria-label="Pixel Agents office">
           {office ? (
             <OfficeCanvas
               officeState={office}
@@ -203,7 +231,7 @@ export default function HermesApp() {
               onRotateSelected={noop}
               onDrop={noop}
               editorTick={0}
-              zoom={2}
+              zoom={officeZoom}
               onZoomChange={noop}
               panRef={panRef}
               showAreas={false}
@@ -268,27 +296,26 @@ export default function HermesApp() {
             </div>
           )}
         </aside>
+        <nav className="hermes-roster" aria-label="Assignees">
+          {agents.map((agent) => (
+            <button
+              key={agent.assignee}
+              className={`hermes-avatar ${agent.visualStatus} ${selectedId === agent.id ? 'selected' : ''}`}
+              onClick={() => selectAgent(agent.id)}
+            >
+              <span className="hermes-avatar-dot" />
+              <span>
+                <strong>{agent.assignee}</strong>
+                <small>{statusLabel(agent.visualStatus)}</small>
+              </span>
+              <b>{agent.cards.length}</b>
+            </button>
+          ))}
+          {feed && agents.length === 0 && !degraded && (
+            <p>No active assignees on available boards.</p>
+          )}
+        </nav>
       </div>
-
-      <nav className="hermes-roster" aria-label="Assignees">
-        {agents.map((agent) => (
-          <button
-            key={agent.assignee}
-            className={`hermes-avatar ${agent.visualStatus} ${selectedId === agent.id ? 'selected' : ''}`}
-            onClick={() => selectAgent(agent.id)}
-          >
-            <span className="hermes-avatar-dot" />
-            <span>
-              <strong>{agent.assignee}</strong>
-              <small>{statusLabel(agent.visualStatus)}</small>
-            </span>
-            <b>{agent.cards.length}</b>
-          </button>
-        ))}
-        {feed && agents.length === 0 && !degraded && (
-          <p>No active assignees on available boards.</p>
-        )}
-      </nav>
     </main>
   );
 }

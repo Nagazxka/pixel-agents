@@ -5,7 +5,7 @@
   --hermes-blue: #66a8ff;
   position: relative;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -22,7 +22,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 18px 24px 12px;
+  padding: 10px 22px 8px;
   border-bottom: 2px solid var(--color-border);
   background: rgba(24, 24, 40, 0.94);
 }
@@ -36,7 +36,7 @@
 }
 
 .hermes-header h1 {
-  font-size: 30px;
+  font-size: 25px;
   line-height: 1;
 }
 
@@ -71,7 +71,7 @@
   z-index: 3;
   display: flex;
   gap: 8px;
-  padding: 8px 24px;
+  padding: 5px 22px;
   overflow-x: auto;
   background: rgba(30, 30, 46, 0.94);
   border-bottom: 1px solid var(--color-border);
@@ -83,7 +83,7 @@
   align-items: center;
   gap: 10px;
   min-width: 210px;
-  padding: 7px 10px;
+  padding: 4px 10px;
   border-left: 4px solid var(--hermes-green);
   background: var(--color-panel);
   font-size: 15px;
@@ -99,14 +99,20 @@
 
 .hermes-stage {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 23vw, 350px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
 .hermes-office {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  grid-area: 1 / 1 / 3 / 2;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .hermes-office > div,
@@ -126,34 +132,21 @@
 }
 
 .hermes-detail {
-  position: absolute;
+  position: relative;
+  grid-area: 1 / 2;
   z-index: 8;
-  top: 16px;
-  right: 16px;
-  bottom: 16px;
-  width: min(390px, calc(100vw - 32px));
+  min-width: 0;
+  min-height: 0;
   overflow-y: auto;
-  padding: 22px;
-  border: 2px solid var(--color-border);
+  padding: 18px;
+  border-left: 1px solid var(--color-border);
   background: rgba(30, 30, 46, 0.97);
-  box-shadow: 6px 6px 0 var(--color-shadow);
-  transform: translateX(calc(100% + 28px));
-  transition: transform 140ms steps(3, end);
-}
-
-.hermes-detail.is-open {
-  transform: translateX(0);
 }
 
 .hermes-detail-empty {
-  position: absolute;
-  right: 20px;
-  bottom: 18px;
-  width: 250px;
-  height: auto;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  background: rgba(24, 24, 40, 0.88);
+  align-content: center;
+  gap: 8px;
+  padding: 15px;
 }
 
 .hermes-detail-empty span {
@@ -259,22 +252,27 @@
 }
 
 .hermes-roster {
+  grid-area: 2 / 2;
   z-index: 10;
   display: flex;
+  flex-direction: column;
   gap: 8px;
-  min-height: 76px;
-  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
-  overflow-x: auto;
+  min-width: 0;
+  max-height: 32vh;
+  padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+  overflow: auto;
   border-top: 2px solid var(--color-border);
+  border-left: 1px solid var(--color-border);
   background: rgba(24, 24, 40, 0.97);
 }
 
 .hermes-avatar {
   display: grid;
-  grid-template-columns: auto minmax(110px, 1fr) auto;
+  flex: 0 0 auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
-  min-width: 210px;
+  min-width: 0;
   padding: 8px 10px;
   border: 2px solid var(--color-border);
   color: var(--color-text-muted);
@@ -297,6 +295,7 @@
 .hermes-avatar strong {
   color: var(--color-text);
   font-size: 17px;
+  overflow-wrap: anywhere;
 }
 
 .hermes-avatar small {
@@ -314,7 +313,7 @@
   background: var(--color-bg-dark);
 }
 
-@media (max-width: 700px) {
+@media (max-width: 800px) {
   .hermes-header {
     align-items: flex-start;
     padding: 12px 14px 9px;
@@ -334,9 +333,25 @@
     padding-inline: 12px;
   }
 
+  .hermes-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hermes-office {
+    grid-area: 1 / 1;
+  }
+
   .hermes-detail {
-    inset: 8px;
-    width: auto;
+    grid-area: 1 / 1;
+    align-self: end;
+    max-height: 54%;
+    margin: 8px;
+    border: 1px solid var(--color-border);
+    visibility: hidden;
+  }
+
+  .hermes-detail.is-open {
+    visibility: visible;
   }
 
   .hermes-detail-empty {
@@ -344,7 +359,10 @@
   }
 
   .hermes-roster {
+    grid-area: 2 / 1;
+    flex-direction: row;
     min-height: 70px;
+    max-height: none;
     padding-inline: 8px;
   }
 
