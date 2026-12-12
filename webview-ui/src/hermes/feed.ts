@@ -13,6 +13,7 @@ export const POLL_INTERVAL_MS = 10_000;
 export function parseFeed(value: unknown): HermesFeed {
   const valid =
     isRecord(value) &&
+    (value.team === undefined || typeof value.team === 'boolean') &&
     typeof value.generated_at === 'number' &&
     Number.isFinite(value.generated_at) &&
     typeof value.refresh_seconds === 'number' &&

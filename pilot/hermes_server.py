@@ -20,6 +20,8 @@ from urllib.parse import unquote, urlsplit
 
 REVIEW_STATUSES = {"review", "in_review"}
 STATUS_PRIORITY = {"blocked": 0, "review": 1, "in_review": 1, "running": 2}
+TEAM_NAMES = {"sourcing": "Pingouin", "seo": "Ruel", "default": "Salomon"}
+TeamConfig = dict[str, dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,84 @@ def _blocked_events(db: sqlite3.Connection) -> dict[str, dict[str, str]]:
     return found
 
 
-def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[str, Any]:
+def load_team_config(path: Path, boards: Iterable[BoardConfig]) -> TeamConfig:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid team config: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"boards"} or not isinstance(value["boards"], dict):
+        raise ValueError("team config must contain only a boards object")
+    configured = value["boards"]
+    expected = {board.id for board in boards}
+    if set(configured) != expected:
+        raise ValueError("team config boards must exactly match workspace IDs")
+    result: TeamConfig = {}
+    for board_id, board_value in configured.items():
+        if not isinstance(board_value, dict) or not set(board_value) <= {"owner", "cards"} or "owner" not in board_value:
+            raise ValueError(f"invalid team board config: {board_id}")
+        owner = board_value["owner"]
+        cards = board_value.get("cards", {})
+        if owner not in TEAM_NAMES:
+            raise ValueError(f"invalid team owner for board: {board_id}")
+        if not isinstance(cards, dict):
+            raise ValueError(f"invalid team cards for board: {board_id}")
+        normalized_cards: dict[str, dict[str, str]] = {}
+        for card_id, card in cards.items():
+            if (
+                not isinstance(card_id, str)
+                or not card_id
+                or not isinstance(card, dict)
+                or set(card) != {"status", "kind", "reason", "title"}
+                or card.get("status") not in {"blocked", "ready"}
+                or card.get("kind") not in {"evan", "followup"}
+                or card.get("status") == "ready" and card.get("kind") != "evan"
+                or any(not isinstance(card.get(key), str) or not card[key].strip() for key in ("reason", "title"))
+            ):
+                raise ValueError(f"invalid team card config: {board_id}/{card_id}")
+            normalized_cards[card_id] = {
+                "status": card["status"],
+                "kind": card["kind"],
+                "reason": card["reason"].strip(),
+                "title": card["title"].strip(),
+            }
+        result[board_id] = {"owner": owner, "cards": normalized_cards}
+    return result
+
+
+def _team_override(
+    task_id: str, title: str, status: str, cards: dict[str, dict[str, str]]
+) -> dict[str, str] | None:
+    override = cards.get(task_id)
+    if override is None or override["status"] != status or override["title"] != title:
+        return None
+    return override
+
+
+def _team_block(
+    task_id: str,
+    title: str,
+    status: str,
+    blocks: dict[str, dict[str, str]],
+    cards: dict[str, dict[str, str]],
+) -> dict[str, str] | None:
+    override = _team_override(task_id, title, status, cards)
+    if override is not None:
+        return {"kind": override["kind"], "reason": override["reason"]}
+    if status != "blocked":
+        return None
+    block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"})
+    if block["kind"] == "needs_input" and block["reason"].startswith(("Evan :", "Evan:")):
+        return {"kind": "evan", "reason": block["reason"]}
+    kind = "needs_input" if block["kind"] == "evan" else block["kind"]
+    return {"kind": kind, "reason": "Blocage en cours"}
+
+
+def _read_board(
+    config: BoardConfig,
+    now: int,
+    heartbeat_seconds: int,
+    team_board: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": config.id,
         "label": config.label,
@@ -88,13 +167,14 @@ def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[s
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only = ON")
             blocks = _blocked_events(db)
+            visible_statuses = "'running', 'blocked', 'review', 'in_review', 'ready'" if team_board else "'running', 'blocked', 'review', 'in_review'"
             rows = db.execute(
-                """
+                f"""
                 SELECT t.id, t.title, t.assignee, t.status, t.last_heartbeat_at,
                        r.last_heartbeat_at AS run_heartbeat_at
                 FROM tasks AS t
                 LEFT JOIN task_runs AS r ON r.id = t.current_run_id
-                WHERE t.status IN ('running', 'blocked', 'review', 'in_review')
+                WHERE t.status IN ({visible_statuses})
                 ORDER BY t.id DESC
                 """
             ).fetchall()
@@ -102,18 +182,35 @@ def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[s
         return base
 
     by_assignee: dict[str, list[dict[str, Any]]] = {}
+    team_cards = team_board["cards"] if team_board else {}
     for row in rows:
-        assignee = str(row["assignee"] or "Unassigned").strip() or "Unassigned"
+        raw_assignee = str(row["assignee"] or "").strip()
         status = str(row["status"] or "todo")
+        task_id = str(row["id"])
+        title = str(row["title"])
+        if team_board:
+            profile = raw_assignee or team_board["owner"]
+            if profile not in TEAM_NAMES:
+                continue
+            override = _team_override(task_id, title, status, team_cards)
+            if status == "ready" and (override is None or override["kind"] != "evan"):
+                continue
+            assignee = TEAM_NAMES[profile]
+            output_status = "blocked" if status == "ready" else status
+            block = _team_block(task_id, title, status, blocks, team_cards)
+        else:
+            profile = raw_assignee or "Unassigned"
+            assignee = profile
+            output_status = status
+            block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"}) if status == "blocked" else None
         heartbeat_values = [row["last_heartbeat_at"], row["run_heartbeat_at"]]
         heartbeat = max((int(value) for value in heartbeat_values if value is not None), default=None)
-        task_id = str(row["id"])
         card = {
             "id": task_id,
-            "title": str(row["title"]),
-            "status": status,
-            "heartbeat_state": _heartbeat_state(status, heartbeat, now, heartbeat_seconds),
-            "block": blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"}) if status == "blocked" else None,
+            "title": title,
+            "status": output_status,
+            "heartbeat_state": _heartbeat_state(output_status, heartbeat, now, heartbeat_seconds),
+            "block": block,
         }
         by_assignee.setdefault(assignee, []).append(card)
 
@@ -145,14 +242,30 @@ def _read_board(config: BoardConfig, now: int, heartbeat_seconds: int) -> dict[s
 
 
 def build_feed(
-    boards: Iterable[BoardConfig], *, now: int | None = None, heartbeat_seconds: int = 45
+    boards: Iterable[BoardConfig],
+    *,
+    now: int | None = None,
+    heartbeat_seconds: int = 45,
+    team_config: TeamConfig | None = None,
 ) -> dict[str, Any]:
     timestamp = int(time.time()) if now is None else int(now)
-    return {
+    board_list = list(boards)
+    feed: dict[str, Any] = {
         "generated_at": timestamp,
         "refresh_seconds": 10,
-        "boards": [_read_board(board, timestamp, heartbeat_seconds) for board in boards],
+        "boards": [
+            _read_board(
+                board,
+                timestamp,
+                heartbeat_seconds,
+                team_config.get(board.id) if team_config is not None else None,
+            )
+            for board in board_list
+        ],
     }
+    if team_config is not None:
+        feed["team"] = True
+    return feed
 
 
 def resolve_static_path(dist_root: Path, request_path: str) -> Path | None:
@@ -203,7 +316,11 @@ class PilotHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/hermes":
             payload = json.dumps(
-                build_feed(server.boards, heartbeat_seconds=server.heartbeat_seconds),
+                build_feed(
+                    server.boards,
+                    heartbeat_seconds=server.heartbeat_seconds,
+                    team_config=server.team_config,
+                ),
                 ensure_ascii=False,
                 separators=(",", ":"),
             ).encode("utf-8")
@@ -244,6 +361,7 @@ class PilotServer(ThreadingHTTPServer):
         dist_root: Path,
         boards: list[BoardConfig],
         heartbeat_seconds: int,
+        team_config: TeamConfig | None = None,
     ) -> None:
         if address[0] != "127.0.0.1":
             raise ValueError("pilot is loopback-only")
@@ -253,6 +371,7 @@ class PilotServer(ThreadingHTTPServer):
         self.dist_root = dist_root.resolve()
         self.boards = boards
         self.heartbeat_seconds = heartbeat_seconds
+        self.team_config = team_config
 
 
 def _parse_workspace(value: str) -> BoardConfig:
@@ -294,6 +413,7 @@ def main() -> None:
     parser.add_argument("--dist", type=Path, default=Path("dist/webview"))
     parser.add_argument("--workspace", action="append", type=_parse_workspace, required=True)
     parser.add_argument("--workspace-instance", action="append", default=[], metavar="BOARD=INSTANCE_ID=LABEL")
+    parser.add_argument("--team-config", type=Path, metavar="/absolute/path/team.json")
     parser.add_argument("--host", choices=["127.0.0.1"], default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--heartbeat-seconds", type=int, default=45)
@@ -302,9 +422,16 @@ def main() -> None:
         parser.error(f"compiled dist does not exist: {args.dist}")
     try:
         boards = configure_instances(args.workspace, args.workspace_instance)
+        team_config = load_team_config(args.team_config, boards) if args.team_config else None
     except ValueError as exc:
         parser.error(str(exc))
-    server = PilotServer((args.host, args.port), args.dist, boards, max(1, args.heartbeat_seconds))
+    server = PilotServer(
+        (args.host, args.port),
+        args.dist,
+        boards,
+        max(1, args.heartbeat_seconds),
+        team_config,
+    )
     print(f"Hermes pilot: http://{args.host}:{server.server_port}/hermes")
     try:
         server.serve_forever()

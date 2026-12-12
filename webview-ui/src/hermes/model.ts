@@ -35,10 +35,16 @@ export interface HermesBoard {
 }
 
 export interface HermesFeed {
+  team?: boolean;
   generated_at: number;
   refresh_seconds: number;
   boards: HermesBoard[];
 }
+
+export const TEAM_ASSIGNEES = ['Pingouin', 'Ruel', 'Salomon'] as const;
+const teamAgentIds = new Map<string, number>(
+  TEAM_ASSIGNEES.map((name, index) => [name, 2_100_001 + index]),
+);
 
 export interface ReconciledAgent {
   id: number;
@@ -80,13 +86,14 @@ export function retainUnavailableBoards(
   });
 }
 
-export function reconcileAgents(boards: HermesBoard[]): ReconciledAgent[] {
+export function reconcileAgents(boards: HermesBoard[], team = false): ReconciledAgent[] {
   const agents = new Map<string, ReconciledAgent>();
   const usedIds = new Set<number>();
   for (const board of boards) {
     const scope = instanceId(board);
     for (const source of board.agents) {
-      const key = JSON.stringify([scope, source.assignee]);
+      if (team && !teamAgentIds.has(source.assignee)) continue;
+      const key = JSON.stringify(team ? ['team', source.assignee] : [scope, source.assignee]);
       const existing = agents.get(key);
       const stale = board.source_state === 'unavailable';
       const active = !stale && source.running_proven;
@@ -101,13 +108,13 @@ export function reconcileAgents(boards: HermesBoard[]): ReconciledAgent[] {
           stale && card.heartbeat_state === 'live' ? ('stale' as const) : card.heartbeat_state,
       }));
       if (!existing) {
-        let id = source.avatar_id;
+        let id = (team && teamAgentIds.get(source.assignee)) || source.avatar_id;
         while (usedIds.has(id)) id = id === Number.MAX_SAFE_INTEGER ? 0 : id + 1;
         usedIds.add(id);
         agents.set(key, {
           id,
           assignee: source.assignee,
-          instanceId: scope,
+          instanceId: team ? 'team' : scope,
           active,
           visualStatus,
           cards,
@@ -120,6 +127,21 @@ export function reconcileAgents(boards: HermesBoard[]): ReconciledAgent[] {
         existing.visualStatus = visualStatus;
       }
     }
+  }
+  if (team) {
+    for (const assignee of TEAM_ASSIGNEES) {
+      const key = JSON.stringify(['team', assignee]);
+      if (agents.has(key)) continue;
+      agents.set(key, {
+        id: teamAgentIds.get(assignee)!,
+        assignee,
+        instanceId: 'team',
+        active: false,
+        visualStatus: 'running-stale',
+        cards: [],
+      });
+    }
+    return TEAM_ASSIGNEES.map((assignee) => agents.get(JSON.stringify(['team', assignee]))!);
   }
   return [...agents.values()].sort(
     (a, b) =>

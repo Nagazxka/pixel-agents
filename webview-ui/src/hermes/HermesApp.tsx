@@ -24,7 +24,10 @@ import type { HermesFeed, ReconciledAgent } from './model.js';
 import { instanceId, listInstances, reconcileAgents, retainUnavailableBoards } from './model.js';
 import { fitOfficeFrame, getOfficeBounds, getOpenRoomExtraColumns } from './officeFraming.js';
 import {
+  decisionKey,
   groupWorkload,
+  teamAgentStatus,
+  teamDecisions,
   type WorkGroup,
   workloadHeading,
   workloadLabel,
@@ -34,12 +37,24 @@ import {
 const editorState = new EditorState();
 const noop = () => undefined;
 const stateMark: Record<WorkState, string> = {
+  evan: '!',
+  followup: '↗',
   blocked: '!',
   review: '◇',
   active: '▶',
   unconfirmed: '?',
   stale: '◷',
 };
+
+const teamArea = { id: 'team', label: 'Équipe' };
+
+function projectLabels(agent: ReconciledAgent): string[] {
+  return [
+    ...new Set(
+      agent.cards.map((card) => card.boardLabel).filter((label): label is string => !!label),
+    ),
+  ];
+}
 
 function Workload({
   groups,
@@ -106,6 +121,7 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
   const [accessDenied, setAccessDenied] = useState(false);
   const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now);
+  const [priorityDecision, setPriorityDecision] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [scope, setScope] = useState<string | null>(null);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 50em)').matches);
@@ -163,27 +179,34 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
     [office, officeZoom],
   );
 
+  const teamMode = feed?.team === true;
   const agents = useMemo(
     () =>
       reconcileAgents(
         (feed?.boards ?? []).map((board) =>
           feedStale ? { ...board, source_state: 'unavailable' } : board,
         ),
+        teamMode,
       ),
-    [feed, feedStale],
+    [feed, feedStale, teamMode],
   );
   const degraded =
     feedStale || (feed?.boards.some((board) => board.source_state !== 'ok') ?? false);
   const instances = useMemo(() => listInstances(feed?.boards ?? []), [feed]);
-  const canOverview = !compact && instances.length === 2;
-  const focus =
-    instances.find((instance) => instance.id === scope) ??
-    (!canOverview ? instances[0] : undefined);
-  const areas = useMemo(() => (focus ? [focus] : instances), [focus, instances]);
+  const canOverview = !teamMode && !compact && instances.length === 2;
+  const focus = teamMode
+    ? undefined
+    : (instances.find((instance) => instance.id === scope) ??
+      (!canOverview ? instances[0] : undefined));
+  const areas = useMemo(
+    () => (teamMode ? [teamArea] : focus ? [focus] : instances),
+    [teamMode, focus, instances],
+  );
   const splitRoom = areas.length === 2;
   const visibleAgents = useMemo(
-    () => (focus ? agents.filter((agent) => agent.instanceId === focus.id) : agents),
-    [agents, focus],
+    () =>
+      teamMode ? agents : focus ? agents.filter((agent) => agent.instanceId === focus.id) : agents,
+    [agents, focus, teamMode],
   );
   const seats = useMemo(
     () =>
@@ -196,10 +219,21 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
   const overflow = visibleAgents.length - seats.size;
   const selected = visibleAgents.find((agent) => agent.id === selectedId) ?? null;
   const workload = useMemo(
-    () => new Map(agents.map((agent) => [agent.id, groupWorkload(agent.cards)])),
-    [agents],
+    () => new Map(agents.map((agent) => [agent.id, groupWorkload(agent.cards, teamMode)])),
+    [agents, teamMode],
   );
-  const selectedGroups = selected ? (workload.get(selected.id) ?? []) : [];
+  const selectedGroups = (selected ? (workload.get(selected.id) ?? []) : []).map((group) => {
+    if (!priorityDecision || group.state !== 'evan') return group;
+    const first = group.cards.find((card) => decisionKey(card) === priorityDecision);
+    return first
+      ? { ...group, cards: [first, ...group.cards.filter((card) => card !== first)] }
+      : group;
+  });
+  const decisions = useMemo(() => (teamMode ? teamDecisions(agents) : []), [agents, teamMode]);
+  const selectedStatus =
+    teamMode && selected
+      ? teamAgentStatus(selected.cards, feedStale || (degraded && !selected.cards.length))
+      : null;
 
   useEffect(() => {
     document.title = 'Hermes Kanban · Pixel Agents';
@@ -342,6 +376,7 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
   }, [visibleAgents, seats, office, selectedId, selected]);
 
   const selectAgent = (id: number) => {
+    setPriorityDecision(null);
     if (detailPane.current) detailPane.current.scrollTop = 0;
     setSelectedId(id);
     if (office?.characters.has(id)) {
@@ -362,12 +397,20 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
       pane.scrollTop = target.offsetTop - (detailHeader.current?.offsetHeight ?? 0);
   };
 
+  const openDecision = (decision: (typeof decisions)[number]) => {
+    selectAgent(decision.agentId);
+    setPriorityDecision(decision.key);
+    window.requestAnimationFrame(() => jumpToWork('evan'));
+  };
+
   return (
-    <main className="hermes-shell">
+    <main className={`hermes-shell ${teamMode ? 'is-team' : ''}`}>
       <header className="hermes-header">
         <div>
-          <p className="hermes-kicker">READ-ONLY HERMES KANBAN</p>
-          <h1>Agent office</h1>
+          <p className="hermes-kicker">
+            {teamMode ? 'ÉQUIPE HERMES · LECTURE SEULE' : 'READ-ONLY HERMES KANBAN'}
+          </p>
+          <h1>{teamMode ? 'Salle des agents' : 'Agent office'}</h1>
         </div>
         <div className={`hermes-source ${degraded ? 'is-stale' : ''}`}>
           <div role="status">
@@ -388,53 +431,86 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
         </div>
       </header>
 
-      <div className="hermes-sources">
-        {instances.length > 1 && (
-          <nav className="hermes-instance-strip" aria-label="Instances Hermes">
-            {canOverview && (
-              <button
-                type="button"
-                aria-pressed={!focus}
-                onClick={() => {
-                  setScope(null);
-                  closeDetails();
-                }}
-              >
-                Vue d’ensemble
-              </button>
+      <div className={`hermes-sources ${teamMode ? 'is-team' : ''}`}>
+        {teamMode ? (
+          <section className="hermes-decisions" aria-labelledby="hermes-decisions-title">
+            <div className="hermes-decisions-heading">
+              <strong id="hermes-decisions-title">Décisions pour Evan</strong>
+              <span>
+                {feedStale
+                  ? 'Source indisponible'
+                  : `${decisions.length.toString()} en attente${degraded ? ' · partiel' : ''}`}
+              </span>
+            </div>
+            <div className="hermes-decision-list">
+              {!degraded && decisions.length === 0 && <p>Rien à décider.</p>}
+              {!feedStale &&
+                decisions.map((decision) => (
+                  <button type="button" key={decision.key} onClick={() => openDecision(decision)}>
+                    <strong>
+                      {decision.boardLabel}
+                      {decisions.some(
+                        (other) => other.key !== decision.key && other.boardId === decision.boardId,
+                      )
+                        ? ` · ${decision.title}`
+                        : ''}
+                    </strong>
+                    <span>{decision.assignee}</span>
+                    <small>{decision.reason}</small>
+                  </button>
+                ))}
+            </div>
+          </section>
+        ) : (
+          <>
+            {instances.length > 1 && (
+              <nav className="hermes-instance-strip" aria-label="Instances Hermes">
+                {canOverview && (
+                  <button
+                    type="button"
+                    aria-pressed={!focus}
+                    onClick={() => {
+                      setScope(null);
+                      closeDetails();
+                    }}
+                  >
+                    Vue d’ensemble
+                  </button>
+                )}
+                {instances.map((instance) => (
+                  <button
+                    type="button"
+                    key={instance.id}
+                    aria-pressed={focus?.id === instance.id}
+                    onClick={() => {
+                      setScope(instance.id);
+                      closeDetails();
+                    }}
+                  >
+                    {instance.label}
+                  </button>
+                ))}
+              </nav>
             )}
-            {instances.map((instance) => (
-              <button
-                type="button"
-                key={instance.id}
-                aria-pressed={focus?.id === instance.id}
-                onClick={() => {
-                  setScope(instance.id);
-                  closeDetails();
-                }}
-              >
-                {instance.label}
-              </button>
-            ))}
-          </nav>
+            <section className="hermes-board-strip" aria-label="Board source state">
+              {(feed?.boards ?? [])
+                .filter((board) => !focus || instanceId(board) === focus.id)
+                .map((board) => (
+                  <div key={board.id} className={`hermes-board ${board.source_state}`}>
+                    <strong>{board.label}</strong>
+                    <span>
+                      {!feedStale && board.source_state === 'ok'
+                        ? 'Available'
+                        : 'Unavailable · stale data'}
+                    </span>
+                  </div>
+                ))}
+              {!feed && feedStale && !accessDenied && (
+                <div className="hermes-board unavailable">Feed unavailable · no data loaded</div>
+              )}
+            </section>
+          </>
         )}
-        <section className="hermes-board-strip" aria-label="Board source state">
-          {(feed?.boards ?? [])
-            .filter((board) => !focus || instanceId(board) === focus.id)
-            .map((board) => (
-              <div key={board.id} className={`hermes-board ${board.source_state}`}>
-                <strong>{board.label}</strong>
-                <span>
-                  {!feedStale && board.source_state === 'ok'
-                    ? 'Available'
-                    : 'Unavailable · stale data'}
-                </span>
-              </div>
-            ))}
-          {!feed && feedStale && !accessDenied && (
-            <div className="hermes-board unavailable">Feed unavailable · no data loaded</div>
-          )}
-        </section>
       </div>
 
       <div className={`hermes-stage${selected ? ' is-inspecting' : ''}`}>
@@ -483,12 +559,15 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
               .map((agent) => {
                 const groups = workload.get(agent.id) ?? [];
                 const card = groups[0]?.cards[0];
-                const summary = groups.map(({ state, cards }) =>
-                  workloadLabel(state, cards.length),
-                );
+                const status = teamMode
+                  ? teamAgentStatus(agent.cards, feedStale || (degraded && !agent.cards.length))
+                  : null;
+                const summary = status
+                  ? [status.label]
+                  : groups.map(({ state, cards }) => workloadLabel(state, cards.length));
                 return (
                   <button
-                    className={`hermes-agent-badge work-${groups[0]?.state ?? 'none'}`}
+                    className={`hermes-agent-badge work-${status?.state ?? groups[0]?.state ?? 'none'}`}
                     type="button"
                     key={agent.id}
                     data-instance={agent.instanceId}
@@ -514,7 +593,9 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
                     <span className="hermes-agent-label">
                       <strong>{agent.assignee}</strong>
                     </span>
-                    {compact ? (
+                    {teamMode ? (
+                      <span className="hermes-agent-status">{status?.label}</span>
+                    ) : compact ? (
                       <span className="hermes-badge-marks" aria-hidden="true">
                         {groups.map(({ state }) => (
                           <span key={state} className={`work-${state}`}>
@@ -539,7 +620,11 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
           {selected ? (
             <>
               <header className="hermes-detail-header" ref={detailHeader}>
-                <button className="hermes-close" onClick={closeDetails} aria-label="Close details">
+                <button
+                  className="hermes-close"
+                  onClick={closeDetails}
+                  aria-label="Fermer le détail"
+                >
                   ×
                 </button>
                 <p className="hermes-kicker">TÂCHES DU BOT</p>
@@ -550,9 +635,22 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
                   </p>
                 )}
                 <div className="hermes-detail-summary">
-                  <Workload groups={selectedGroups} onJump={jumpToWork} />
+                  {selectedStatus ? (
+                    <span className={`hermes-team-status work-${selectedStatus.state}`}>
+                      {selectedStatus.label}
+                    </span>
+                  ) : (
+                    <Workload groups={selectedGroups} onJump={jumpToWork} />
+                  )}
                 </div>
               </header>
+              {teamMode && selectedGroups.length === 0 && (
+                <div className="hermes-detail-quiet">
+                  {degraded
+                    ? 'Impossible de confirmer les projets pendant la panne.'
+                    : 'Aucun projet actif à signaler.'}
+                </div>
+              )}
               {selectedGroups.map(({ state, cards }) => (
                 <section
                   className={`hermes-workgroup work-${state}`}
@@ -586,12 +684,18 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
                         <h4>{card.title}</h4>
                         {card.status === 'running' && (
                           <p>
-                            {state === 'active' ? 'Heartbeat récent' : 'Heartbeat non confirmé'}
+                            {teamMode
+                              ? state === 'active'
+                                ? 'Activité confirmée'
+                                : 'Activité non confirmée'
+                              : state === 'active'
+                                ? 'Heartbeat récent'
+                                : 'Heartbeat non confirmé'}
                           </p>
                         )}
                         {card.block && (
-                          <div className="hermes-block-reason">
-                            <strong>{card.block.kind}</strong>
+                          <div className={`hermes-block-reason work-${state}`}>
+                            <strong>{teamMode ? workloadHeading(state) : card.block.kind}</strong>
                             <p>{card.block.reason}</p>
                           </div>
                         )}
@@ -612,25 +716,45 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
           {overflow > 0 && (
             <p className="hermes-overflow">{overflow} hors scène · sélection depuis la liste</p>
           )}
-          {visibleAgents.map((agent) => (
-            <button
-              key={agent.id}
-              className={`hermes-avatar work-${workload.get(agent.id)?.[0]?.state ?? 'none'} ${selectedId === agent.id ? 'selected' : ''}`}
-              onClick={() => selectAgent(agent.id)}
-            >
-              <span className="hermes-avatar-dot" />
-              <span>
-                <strong>{agent.assignee}</strong>
-                {areas.length === 2 && (
-                  <small className="hermes-roster-scope">
-                    {instances.find((instance) => instance.id === agent.instanceId)?.label}
-                  </small>
-                )}
-                <Workload groups={workload.get(agent.id) ?? []} />
-              </span>
-              <b>{agent.cards.length}</b>
-            </button>
-          ))}
+          {visibleAgents.map((agent) => {
+            const groups = workload.get(agent.id) ?? [];
+            const status = teamMode
+              ? teamAgentStatus(agent.cards, feedStale || (degraded && !agent.cards.length))
+              : null;
+            const projects = teamMode ? projectLabels(agent) : [];
+            return (
+              <button
+                key={agent.id}
+                className={`hermes-avatar work-${status?.state ?? groups[0]?.state ?? 'none'} ${selectedId === agent.id ? 'selected' : ''}`}
+                onClick={() => selectAgent(agent.id)}
+              >
+                <span className="hermes-avatar-dot" />
+                <span>
+                  <strong>{agent.assignee}</strong>
+                  {areas.length === 2 && (
+                    <small className="hermes-roster-scope">
+                      {instances.find((instance) => instance.id === agent.instanceId)?.label}
+                    </small>
+                  )}
+                  {teamMode ? (
+                    <>
+                      <small className="hermes-roster-status">{status?.label}</small>
+                      <small className="hermes-roster-projects">
+                        {projects.length > 0
+                          ? projects.join(' · ')
+                          : degraded
+                            ? 'État inconnu'
+                            : 'Aucun projet actif'}
+                      </small>
+                    </>
+                  ) : (
+                    <Workload groups={groups} />
+                  )}
+                </span>
+                <b>{teamMode ? '›' : agent.cards.length}</b>
+              </button>
+            );
+          })}
           {feed && visibleAgents.length === 0 && !degraded && (
             <p>Aucun bot avec une carte à suivre.</p>
           )}

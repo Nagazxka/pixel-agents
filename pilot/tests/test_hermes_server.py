@@ -6,7 +6,14 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from pilot.hermes_server import BoardConfig, PilotServer, build_feed, configure_instances, resolve_static_path
+from pilot.hermes_server import (
+    BoardConfig,
+    PilotServer,
+    build_feed,
+    configure_instances,
+    load_team_config,
+    resolve_static_path,
+)
 
 
 def make_board(path: Path) -> None:
@@ -141,6 +148,134 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(stale["visual_status"], "running-stale")
             self.assertFalse(stale["running_proven"])
             self.assertEqual(stale["cards"][0]["heartbeat_state"], "stale")
+
+    def test_team_config_requires_the_exact_workspace_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            boards = [
+                BoardConfig("alpha", "Alpha", root / "alpha.db"),
+                BoardConfig("beta", "Beta", root / "beta.db"),
+            ]
+            config_path = root / "team.json"
+            config_path.write_text(
+                json.dumps({"boards": {"alpha": {"owner": "sourcing"}, "beta": {"owner": "seo", "cards": {}}}}),
+                encoding="utf-8",
+            )
+
+            config = load_team_config(config_path, boards)
+
+            self.assertEqual(set(config), {"alpha", "beta"})
+            self.assertEqual(config["alpha"]["owner"], "sourcing")
+            config_path.write_text(json.dumps({"boards": {"alpha": {"owner": "sourcing"}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exactly match"):
+                load_team_config(config_path, boards)
+            config_path.write_text(
+                json.dumps({"boards": {"alpha": {"owner": "other"}, "beta": {"owner": "seo"}}}),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "owner"):
+                load_team_config(config_path, boards)
+
+    def test_team_projection_is_private_targeted_and_keeps_legacy_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "kanban.db"
+            make_board(db_path)
+            db = sqlite3.connect(db_path)
+            db.execute("UPDATE tasks SET assignee = 'default' WHERE id = 'task-stale'")
+            db.executemany(
+                "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    ("task-owner", "Owner work", None, "running", 998, None),
+                    ("task-ready-evan", "Evan decision", None, "ready", None, None),
+                    ("task-followup", "Follow up", "sourcing", "blocked", None, None),
+                    ("task-prefix", "Prefixed request", "default", "blocked", None, None),
+                    ("task-technical", "Technical block", "default", "blocked", None, None),
+                    ("task-raw-evan", "Untargeted Evan block", "default", "blocked", None, None),
+                    ("task-generic", "Generic block", "sourcing", "blocked", None, None),
+                    ("task-in-review", "Second review", "default", "in_review", None, None),
+                ],
+            )
+            db.executemany(
+                "INSERT INTO task_events VALUES (?, ?, ?, ?, ?)",
+                [
+                    (21, "task-followup", "blocked", json.dumps({"kind": "needs_input", "reason": "raw followup"}), 997),
+                    (22, "task-prefix", "blocked", json.dumps({"kind": "needs_input", "reason": "Evan: confirmer"}), 997),
+                    (23, "task-technical", "blocked", json.dumps({"kind": "technical", "reason": "/private/secret failed"}), 997),
+                    (24, "task-generic", "blocked", json.dumps({"kind": "needs_input", "reason": "raw generic detail"}), 997),
+                    (25, "task-raw-evan", "blocked", json.dumps({"kind": "evan", "reason": "raw unapproved detail"}), 997),
+                ],
+            )
+            db.commit()
+            db.close()
+            board_config = BoardConfig("alpha", "Alpha", db_path)
+            config_path = root / "team.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "boards": {
+                            "alpha": {
+                                "owner": "sourcing",
+                                "cards": {
+                                    "task-ready-evan": {
+                                        "status": "ready",
+                                        "kind": "evan",
+                                        "reason": "Choix de lancement",
+                                        "title": "Evan decision",
+                                    },
+                                    "task-blocked": {
+                                        "status": "blocked",
+                                        "kind": "evan",
+                                        "reason": "Choisir A ou B",
+                                        "title": "Needs a decision",
+                                    },
+                                    "task-followup": {
+                                        "status": "blocked",
+                                        "kind": "followup",
+                                        "reason": "Relance attendue",
+                                        "title": "Follow up",
+                                    },
+                                    "task-generic": {
+                                        "status": "ready",
+                                        "kind": "evan",
+                                        "reason": "Ne doit pas sortir",
+                                        "title": "Generic block",
+                                    },
+                                },
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            team_config = load_team_config(config_path, [board_config])
+
+            legacy = build_feed([board_config], now=1000, heartbeat_seconds=30)
+            feed = build_feed([board_config], now=1000, heartbeat_seconds=30, team_config=team_config)
+
+            self.assertNotIn("team", legacy)
+            self.assertTrue(feed["team"])
+            board = feed["boards"][0]
+            self.assertTrue(all(agent["cards"] for agent in board["agents"]))
+            self.assertEqual({agent["assignee"] for agent in board["agents"]}, {"Pingouin", "Ruel", "Salomon"})
+            self.assertNotIn("reviewer", {agent["assignee"] for agent in board["agents"]})
+            cards = {card["id"]: card for agent in board["agents"] for card in agent["cards"]}
+            self.assertNotIn("task-todo", cards)
+            self.assertNotIn("task-done", cards)
+            self.assertNotIn("task-ready", cards)
+            self.assertEqual(cards["task-owner"]["status"], "running")
+            self.assertEqual(cards["task-ready-evan"]["status"], "blocked")
+            self.assertEqual(cards["task-ready-evan"]["block"], {"kind": "evan", "reason": "Choix de lancement"})
+            self.assertEqual(cards["task-blocked"]["block"], {"kind": "evan", "reason": "Choisir A ou B"})
+            self.assertEqual(cards["task-followup"]["block"], {"kind": "followup", "reason": "Relance attendue"})
+            self.assertEqual(cards["task-prefix"]["block"], {"kind": "evan", "reason": "Evan: confirmer"})
+            self.assertNotEqual(cards["task-technical"]["block"]["kind"], "evan")
+            self.assertNotIn("secret", cards["task-technical"]["block"]["reason"])
+            self.assertNotEqual(cards["task-raw-evan"]["block"]["kind"], "evan")
+            self.assertNotIn("unapproved", cards["task-raw-evan"]["block"]["reason"])
+            self.assertNotEqual(cards["task-generic"]["block"]["kind"], "evan")
+            self.assertNotIn("raw generic", cards["task-generic"]["block"]["reason"])
+            self.assertEqual(cards["task-stale"]["heartbeat_state"], "stale")
 
     def test_missing_board_is_unavailable_not_empty(self) -> None:
         board = build_feed(

@@ -169,6 +169,7 @@
 .hermes-agent-badge[hidden] {
   display: none;
 }
+.work-evan,
 .work-blocked {
   color: var(--hermes-red);
 }
@@ -178,11 +179,17 @@
 .work-active {
   color: var(--hermes-green);
 }
+.work-followup,
 .work-unconfirmed {
   color: var(--hermes-blue);
 }
+.work-available,
 .work-stale {
   color: var(--color-text-muted);
+}
+
+.hermes-shell.is-team .work-blocked {
+  color: var(--hermes-amber);
 }
 
 .hermes-agent-badge:has(.hermes-workload-pill:nth-child(3)) {
@@ -282,17 +289,23 @@
   color: var(--color-text);
 }
 
+.hermes-workgroup.work-evan,
 .hermes-workgroup.work-blocked {
   --work-accent: var(--hermes-red);
 }
 .hermes-workgroup.work-review {
   --work-accent: var(--hermes-amber);
 }
+.hermes-workgroup.work-followup,
+.hermes-workgroup.work-unconfirmed {
+  --work-accent: var(--hermes-blue);
+}
 .hermes-workgroup.work-active {
   --work-accent: var(--hermes-green);
 }
-.hermes-workgroup.work-unconfirmed {
-  --work-accent: var(--hermes-blue);
+
+.hermes-shell.is-team .hermes-workgroup.work-blocked {
+  --work-accent: var(--hermes-amber);
 }
 
 .hermes-agent-task {
@@ -450,6 +463,19 @@
 .hermes-block-reason p {
   margin: 0.375rem 0 0;
   line-height: 1.25;
+}
+
+.hermes-shell.is-team .hermes-block-reason.work-blocked,
+.hermes-shell.is-team .hermes-block-reason.work-review {
+  color: #ffe2aa;
+  background: rgba(255, 189, 74, 0.1);
+  border-color: rgba(255, 189, 74, 0.45);
+}
+
+.hermes-block-reason.work-followup {
+  color: #d7e8ff;
+  background: rgba(102, 168, 255, 0.1);
+  border-color: rgba(102, 168, 255, 0.45);
 }
 
 .hermes-roster {
@@ -646,6 +672,121 @@
   min-width: 0;
 }
 
+.hermes-decisions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.75rem;
+  padding: 0.4rem 1.375rem;
+  border-bottom: 0.0625rem solid var(--color-border);
+  background: rgba(30, 30, 46, 0.96);
+  font-family: system-ui, sans-serif;
+}
+
+.hermes-decisions-heading {
+  display: grid;
+  align-content: center;
+  gap: 0.1rem;
+  min-width: 8.5rem;
+}
+
+.hermes-decisions-heading strong {
+  font-size: 0.8rem;
+}
+
+.hermes-decisions-heading span {
+  color: var(--color-text-muted);
+  font-size: 0.7rem;
+}
+
+.hermes-decision-list {
+  display: flex;
+  min-width: 0;
+  gap: 0.45rem;
+  overflow-x: auto;
+}
+
+.hermes-decision-list > p {
+  align-self: center;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+}
+
+.hermes-decision-list button {
+  display: grid;
+  flex: 0 0 min(15rem, 62vw);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.05rem 0.5rem;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  border: 0.0625rem solid rgba(255, 98, 108, 0.55);
+  border-left: 0.25rem solid var(--hermes-red);
+  color: var(--color-text);
+  background: var(--color-panel);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hermes-decision-list button:is(:hover, :focus-visible) {
+  border-color: var(--hermes-red);
+  background: var(--color-panel-hover);
+}
+
+.hermes-decision-list button strong,
+.hermes-decision-list button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hermes-decision-list button strong {
+  font-size: 0.78rem;
+}
+
+.hermes-decision-list button span {
+  color: var(--hermes-red);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.hermes-decision-list button small {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+  font-size: 0.68rem;
+}
+
+.hermes-agent-status,
+.hermes-team-status {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.hermes-team-status {
+  display: inline-block;
+  padding: 0.15rem 0.35rem;
+  border: 0.0625rem solid currentColor;
+}
+
+.hermes-detail-quiet {
+  padding: 0.75rem;
+  border: 0.0625rem solid var(--color-border);
+  color: var(--color-text-muted);
+  background: var(--color-panel);
+}
+
+.hermes-roster-status {
+  color: currentColor !important;
+  font-weight: 700;
+}
+
+.hermes-roster-projects {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted) !important;
+}
+
 .hermes-instance-strip {
   display: flex;
   align-items: center;
@@ -727,4 +868,168 @@
   flex: 0 0 auto;
   max-width: 60%;
   color: var(--hermes-amber);
+}
+
+@media (max-width: 50em) {
+  .hermes-decisions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+    padding: 0.3rem 0.5rem;
+  }
+
+  .hermes-decisions-heading {
+    display: flex;
+    justify-content: space-between;
+    min-width: 0;
+  }
+
+  .hermes-decision-list button {
+    flex-basis: min(13rem, 78vw);
+  }
+}
+/* All three owners and current decisions should fit without a horizontal gesture. */
+.is-team .hermes-decision-list button,
+.is-team .hermes-avatar,
+.is-team .hermes-detail {
+  font-family: system-ui, sans-serif;
+}
+.is-team .hermes-decision-list button {
+  flex: 1 0 220px;
+}
+.is-team .hermes-decision-list button strong,
+.is-team .hermes-decisions-heading strong,
+.is-team .hermes-avatar strong {
+  font: 700 15px/1.3 system-ui;
+}
+.is-team .hermes-decision-list button :is(small, span),
+.is-team .hermes-decisions-heading span,
+.is-team .hermes-avatar small {
+  font: 500 14px/1.35 system-ui;
+}
+.is-team .hermes-decision-list button small {
+  white-space: normal;
+}
+.is-team .hermes-avatar {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.is-team .hermes-avatar.work-evan {
+  color: var(--hermes-red);
+}
+.is-team .hermes-avatar.work-active {
+  color: var(--hermes-green);
+}
+.is-team .hermes-avatar.work-followup {
+  color: var(--hermes-blue);
+}
+.is-team .hermes-avatar .hermes-roster-status {
+  color: inherit;
+}
+.is-team .hermes-avatar .hermes-roster-projects {
+  white-space: normal;
+}
+.is-team .hermes-agent-badge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 50em) {
+  .is-team .hermes-header {
+    padding: 8px;
+    align-items: center;
+  }
+  .is-team .hermes-header h1,
+  .is-team .hermes-source {
+    font: 700 14px/1.3 system-ui;
+  }
+  .is-team .hermes-source small {
+    font: 11px/1.3 system-ui;
+  }
+  .is-team .hermes-decisions {
+    padding: 8px;
+    gap: 6px;
+  }
+  .is-team .hermes-decision-list {
+    display: grid;
+    gap: 4px;
+    max-height: 28dvh;
+    overflow-y: auto;
+  }
+  .is-team .hermes-decision-list button {
+    min-height: 44px;
+    align-items: center;
+    padding: 5px 8px;
+  }
+  .is-team .hermes-decision-list button strong {
+    font-size: 13px;
+    white-space: normal;
+  }
+  .is-team .hermes-decision-list button small,
+  .is-team .hermes-avatar-dot,
+  .is-team .hermes-avatar > b {
+    display: none;
+  }
+  .is-team .hermes-stage .hermes-roster {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px;
+  }
+  .is-team .hermes-stage .hermes-roster .hermes-avatar {
+    display: block;
+    min-inline-size: 0;
+    text-align: center;
+    padding: 6px 2px;
+  }
+  .is-team .hermes-avatar strong,
+  .is-team .hermes-avatar small {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .is-team .hermes-avatar .hermes-roster-projects {
+    display: none;
+  }
+  .is-team .hermes-agent-badge {
+    font: bold 11px/1.1 system-ui;
+    padding: 3px;
+    justify-items: center;
+  }
+  .is-team .hermes-agent-label strong {
+    font: bold 11px/1.1 system-ui;
+  }
+  .is-team .hermes-agent-status {
+    display: none;
+  }
+  .is-team .hermes-detail-header {
+    position: static;
+  }
+  .is-team .is-inspecting .hermes-agent-label strong {
+    font-size: 9px;
+  }
+  .is-team .is-inspecting .hermes-agent-badge {
+    padding: 2px;
+  }
+  .is-team .hermes-decision-list button small {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 50em) and (min-height: 720px) and (orientation: portrait) {
+  .is-team:not(:has(.is-inspecting)) .hermes-decision-list {
+    max-height: 43dvh;
+  }
+  .is-team:not(:has(.is-inspecting)) .hermes-decision-list button small {
+    display: block;
+    font-size: 13px;
+  }
+}
+@media (max-width: 50em) {
+  .is-team .hermes-detail-header .hermes-close {
+    position: sticky;
+    float: right;
+    top: 0;
+  }
+}
+@media (max-width: 50em) and (orientation: portrait) {
+  .is-team .hermes-stage.is-inspecting {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr) auto;
+  }
 }
