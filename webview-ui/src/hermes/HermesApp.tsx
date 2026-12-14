@@ -109,7 +109,7 @@ function syncOffice(
   }
 }
 
-export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoint?: string }) {
+export default function HermesApp({ feedEndpoint = '/api/hermes', headerLink }: { feedEndpoint?: string; headerLink?: React.ReactNode }) {
   const [room, setRoom] = useState<{
     office: OfficeState;
     open: OfficeLayout;
@@ -406,6 +406,7 @@ export default function HermesApp({ feedEndpoint = '/api/hermes' }: { feedEndpoi
   return (
     <main className={`hermes-shell ${teamMode ? 'is-team' : ''}`}>
       <header className="hermes-header">
+        {headerLink}
         <div>
           <p className="hermes-kicker">
             {teamMode ? 'ÉQUIPE HERMES · LECTURE SEULE' : 'READ-ONLY HERMES KANBAN'}
