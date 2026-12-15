@@ -95,6 +95,32 @@ def make_discovered_board(
     return board_dir
 
 
+def make_profile(root: Path, slug: str) -> Path:
+    directory = root / slug
+    directory.mkdir()
+    (directory / "config.yaml").write_text("untrusted: contents\n", encoding="utf-8")
+    return directory
+
+
+def write_registration(root: Path, board_dir: Path, slug: str, created_at: int, profile: str) -> Path:
+    board_stat = board_dir.stat()
+    path = root / f"{slug}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "slug": slug,
+                "created_at": created_at,
+                "default_workdir": None,
+                "profile": profile,
+                "inode": board_stat.st_ino,
+                "device": board_stat.st_dev,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 class FeedTests(unittest.TestCase):
     def test_explicit_instance_namespaces_keep_homonyms_separate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -350,6 +376,247 @@ class DiscoveryFeedTests(unittest.TestCase):
         path = root.parent / "discovery.json"
         path.write_text(json.dumps(value), encoding="utf-8")
         return path
+
+    def test_discovery_config_accepts_optional_safe_roots_and_rejects_unsafe_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            boards = parent / "boards"
+            profiles = parent / "profiles"
+            registrations = parent / "registrations"
+            boards.mkdir()
+            profiles.mkdir()
+            registrations.mkdir(mode=0o700)
+
+            legacy = load_discovery_config(self.make_config(boards))
+            self.assertIsNone(legacy.profiles_root)
+            self.assertIsNone(legacy.registrations_root)
+
+            config = load_discovery_config(
+                self.make_config(
+                    boards,
+                    profiles_root=str(profiles),
+                    registrations_root=str(registrations),
+                )
+            )
+            self.assertEqual(config.profiles_root, profiles)
+            self.assertEqual(config.registrations_root, registrations)
+            for mode in (0o755, 0o710):
+                registrations.chmod(mode)
+                with self.assertRaisesRegex(ValueError, "registrations_root"):
+                    load_discovery_config(self.make_config(boards, registrations_root=str(registrations)))
+            registrations.chmod(0o700)
+
+            profiles.chmod(0o777)
+            with self.assertRaisesRegex(ValueError, "profiles_root"):
+                load_discovery_config(
+                    self.make_config(
+                        boards,
+                        profiles_root=str(profiles),
+                        registrations_root=str(registrations),
+                    )
+                )
+
+    def test_invalid_registration_is_rejected_before_database_access(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            boards = parent / "boards"
+            profiles = parent / "profiles"
+            registrations = parent / "registrations"
+            boards.mkdir()
+            profiles.mkdir()
+            registrations.mkdir(mode=0o700)
+            make_profile(profiles, "iris")
+            board_dir = make_discovered_board(boards, "private", workdir=None)
+            path = write_registration(registrations, board_dir, "private", 100, "iris")
+            value = json.loads(path.read_text(encoding="utf-8"))
+            value["unexpected"] = True
+            path.write_text(json.dumps(value), encoding="utf-8")
+            feed = DiscoveryFeed(
+                load_discovery_config(
+                    self.make_config(
+                        boards,
+                        profiles_root=str(profiles),
+                        registrations_root=str(registrations),
+                    )
+                ),
+                cache_seconds=0,
+            )
+
+            with patch("pilot.hermes_server.sqlite3.connect") as connect:
+                self.assertEqual(feed.build(now=1000)["boards"], [])
+                connect.assert_not_called()
+
+            path.unlink()
+            target = parent / "registration.json"
+            write_registration(parent, board_dir, "private", 100, "iris").rename(target)
+            path.symlink_to(target)
+            with patch("pilot.hermes_server.sqlite3.connect") as connect:
+                self.assertEqual(feed.build(now=1000)["boards"], [])
+                connect.assert_not_called()
+
+    def test_registered_null_workdir_uses_only_real_profiles_and_preserves_owner_assignee(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            boards = parent / "boards"
+            profiles = parent / "profiles"
+            registrations = parent / "registrations"
+            boards.mkdir()
+            profiles.mkdir()
+            registrations.mkdir(mode=0o700)
+            make_profile(profiles, "iris")
+            make_profile(profiles, "ruel")
+            make_profile(profiles, "future-agent")
+            fake = make_profile(profiles, "fake-name")
+            (fake / "config.yaml").chmod(0o666)
+            board_dir = make_discovered_board(boards, "alpha", workdir=None)
+            unregistered = make_discovered_board(boards, "private", workdir=None)
+            write_registration(registrations, board_dir, "alpha", 100, "iris")
+            db = sqlite3.connect(board_dir / "kanban.db")
+            db.executemany(
+                "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    ("owner", "Owner work", None, "running", 999, None),
+                    ("iris", "Iris work", "iris", "running", 999, None),
+                    ("future", "Future work", "future-agent", "running", 999, None),
+                    ("collision", "Alias collision", "ruel", "running", 999, None),
+                    ("false-iris", "False Iris", "Iris", "running", 999, None),
+                    ("fake", "Fake profile", "fake-name", "running", 999, None),
+                    ("private", "Private assignee", "secret-person", "running", 999, None),
+                ],
+            )
+            db.commit()
+            db.close()
+            config = load_discovery_config(
+                self.make_config(
+                    boards,
+                    profiles_root=str(profiles),
+                    registrations_root=str(registrations),
+                )
+            )
+
+            result = DiscoveryFeed(config, cache_seconds=0).build(now=1000)
+            self.assertEqual([board["id"] for board in result["boards"]], ["alpha"])
+            board = result["boards"][0]
+            names = {agent["assignee"] for agent in board["agents"]}
+            self.assertIn("Iris", names)
+            self.assertIn("Agent · future-agent", names)
+            self.assertIn("Agent · ruel", names)
+            self.assertIn("Ruel", names)
+            self.assertNotIn("False Iris", json.dumps(board))
+            self.assertNotIn("fake-name", json.dumps(board))
+            self.assertNotIn("secret-person", json.dumps(board))
+            self.assertEqual(board["message"], "Some cards are unavailable because their assignee is not configured")
+            iris_cards = {
+                card["id"]
+                for agent in board["agents"]
+                if agent["assignee"] == "Iris"
+                for card in agent["cards"]
+            }
+            self.assertEqual(iris_cards, {"owner", "iris"})
+            self.assertTrue(unregistered.exists())
+
+    def test_registration_and_profile_lifecycle_revoke_cached_scope_before_return(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            boards = parent / "boards"
+            profiles = parent / "profiles"
+            registrations = parent / "registrations"
+            boards.mkdir()
+            profiles.mkdir()
+            registrations.mkdir(mode=0o700)
+            iris = make_profile(profiles, "iris")
+            make_profile(profiles, "future-agent")
+            board_dir = make_discovered_board(boards, "alpha", workdir=None)
+            db = sqlite3.connect(board_dir / "kanban.db")
+            db.execute("UPDATE tasks SET assignee = NULL WHERE id = 'task-live'")
+            db.commit()
+            db.close()
+            registration = write_registration(registrations, board_dir, "alpha", 100, "iris")
+            config = load_discovery_config(
+                self.make_config(
+                    boards,
+                    profiles_root=str(profiles),
+                    registrations_root=str(registrations),
+                )
+            )
+            feed = DiscoveryFeed(config, cache_seconds=2)
+
+            first = feed.build(now=1000)
+            self.assertIn("Iris", {agent["assignee"] for agent in first["boards"][0]["agents"]})
+
+            registrations.chmod(0o710)
+            self.assertEqual(feed.build(now=1000)["boards"], [])
+            registrations.chmod(0o777)
+            self.assertEqual(feed.build(now=1000)["boards"], [])
+            registrations.chmod(0o700)
+            feed = DiscoveryFeed(config, cache_seconds=2)
+            self.assertIn("Iris", {agent["assignee"] for agent in feed.build(now=1000)["boards"][0]["agents"]})
+
+            write_registration(registrations, board_dir, "alpha", 100, "future-agent")
+            transferred = feed.build(now=1000)
+            self.assertIn("Agent · future-agent", {agent["assignee"] for agent in transferred["boards"][0]["agents"]})
+
+            (profiles / "future-agent" / "config.yaml").unlink()
+            self.assertEqual(feed.build(now=1000)["boards"], [])
+
+            make_profile_path = profiles / "future-agent" / "config.yaml"
+            make_profile_path.write_text("restored: true\n", encoding="utf-8")
+            write_registration(registrations, board_dir, "alpha", 100, "seo")
+            feed = DiscoveryFeed(config, cache_seconds=2)
+            restored = feed.build(now=1000)
+            self.assertIn("Ruel", {agent["assignee"] for agent in restored["boards"][0]["agents"]})
+
+            registration.unlink()
+            self.assertEqual(feed.build(now=1000)["boards"], [])
+
+            write_registration(registrations, board_dir, "alpha", 100, "iris")
+            feed = DiscoveryFeed(config, cache_seconds=2)
+            self.assertEqual([board["id"] for board in feed.build(now=1000)["boards"]], ["alpha"])
+            old_inode = board_dir.stat().st_ino
+            board_dir.rename(boards / "alpha-retired")
+            replacement = make_discovered_board(boards, "alpha", workdir=None)
+            self.assertNotEqual(replacement.stat().st_ino, old_inode)
+            self.assertEqual(feed.build(now=1000)["boards"], [])
+
+    def test_dynamic_profile_disappearance_hides_assignee_without_hiding_registered_board(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            boards = parent / "boards"
+            profiles = parent / "profiles"
+            registrations = parent / "registrations"
+            boards.mkdir()
+            profiles.mkdir()
+            registrations.mkdir(mode=0o700)
+            iris = make_profile(profiles, "iris")
+            board_dir = make_discovered_board(boards, "alpha", workdir=None)
+            write_registration(registrations, board_dir, "alpha", 100, "seo")
+            db = sqlite3.connect(board_dir / "kanban.db")
+            db.execute("UPDATE tasks SET assignee = 'iris' WHERE id = 'task-live'")
+            db.commit()
+            db.close()
+            feed = DiscoveryFeed(
+                load_discovery_config(
+                    self.make_config(
+                        boards,
+                        profiles_root=str(profiles),
+                        registrations_root=str(registrations),
+                    )
+                )
+            )
+
+            visible = feed.build(now=1000)["boards"][0]
+            self.assertIn("Iris", {agent["assignee"] for agent in visible["agents"]})
+            iris.chmod(0o777)
+            unsafe = feed.build(now=1000)["boards"][0]
+            self.assertNotIn("Iris", {agent["assignee"] for agent in unsafe["agents"]})
+            iris.chmod(0o700)
+            feed = DiscoveryFeed(feed.config)
+            self.assertIn("Iris", {agent["assignee"] for agent in feed.build(now=1000)["boards"][0]["agents"]})
+            (iris / "config.yaml").unlink()
+            revoked = feed.build(now=1000)["boards"][0]
+            self.assertNotIn("Iris", {agent["assignee"] for agent in revoked["agents"]})
+            self.assertNotIn("iris", json.dumps(revoked))
+            self.assertEqual(revoked["message"], "Some cards are unavailable because their assignee is not configured")
 
     def test_discovers_active_direct_children_and_tracks_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

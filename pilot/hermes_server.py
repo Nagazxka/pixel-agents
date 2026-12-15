@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit
 REVIEW_STATUSES = {"review", "in_review"}
 STATUS_PRIORITY = {"blocked": 0, "review": 1, "in_review": 1, "running": 2}
 TEAM_NAMES = {"sourcing": "Pingouin", "seo": "Ruel", "default": "Salomon"}
+SAFE_SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 TeamConfig = dict[str, dict[str, Any]]
 
 
@@ -43,6 +44,8 @@ class DiscoveryConfig:
     workdirs: dict[str, str]
     pins: dict[str, dict[str, Any]]
     boards: TeamConfig
+    profiles_root: Path | None = None
+    registrations_root: Path | None = None
 
 
 def _avatar_id(assignee: str, instance_id: str) -> int:
@@ -148,22 +151,41 @@ def load_team_config(path: Path, boards: Iterable[BoardConfig]) -> TeamConfig:
     return result
 
 
+def _validated_discovery_root(value: Any, field: str) -> Path:
+    root = Path(value) if isinstance(value, str) else Path()
+    if not root.is_absolute() or root.is_symlink():
+        raise ValueError(f"{field} must be an absolute non-symlink directory")
+    try:
+        root_stat = root.stat()
+    except OSError as exc:
+        raise ValueError(f"invalid {field}: {exc}") from exc
+    if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != 0 or root_stat.st_mode & 0o022:
+        raise ValueError(f"{field} must be a root-owned directory not writable by group or others")
+    if field == "registrations_root" and stat.S_IMODE(root_stat.st_mode) != 0o700:
+        raise ValueError("registrations_root must be private (0700)")
+    return root
+
+
 def load_discovery_config(path: Path) -> DiscoveryConfig:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid discovery config: {exc}") from exc
-    if not isinstance(value, dict) or set(value) != {"boards_root", "workdirs", "pins", "boards"}:
+    required = {"boards_root", "workdirs", "pins", "boards"}
+    optional = {"profiles_root", "registrations_root"}
+    if not isinstance(value, dict) or not required <= set(value) or not set(value) <= required | optional:
         raise ValueError("discovery config requires boards_root, workdirs, pins and boards")
-    root = Path(value["boards_root"]) if isinstance(value["boards_root"], str) else Path()
-    if not root.is_absolute() or root.is_symlink():
-        raise ValueError("boards_root must be an absolute non-symlink directory")
-    try:
-        root_stat = root.stat()
-    except OSError as exc:
-        raise ValueError(f"invalid boards_root: {exc}") from exc
-    if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != 0 or root_stat.st_mode & 0o022:
-        raise ValueError("boards_root must be a root-owned directory not writable by group or others")
+    root = _validated_discovery_root(value["boards_root"], "boards_root")
+    profiles_root = (
+        _validated_discovery_root(value["profiles_root"], "profiles_root")
+        if "profiles_root" in value
+        else None
+    )
+    registrations_root = (
+        _validated_discovery_root(value["registrations_root"], "registrations_root")
+        if "registrations_root" in value
+        else None
+    )
 
     workdirs = value["workdirs"]
     if not isinstance(workdirs, dict) or not workdirs:
@@ -240,7 +262,14 @@ def load_discovery_config(path: Path) -> DiscoveryConfig:
                 "title": card["title"].strip(),
             }
         normalized_boards[slug] = {"owner": owner, "cards": normalized_cards}
-    return DiscoveryConfig(root, normalized_workdirs, normalized_pins, normalized_boards)
+    return DiscoveryConfig(
+        root,
+        normalized_workdirs,
+        normalized_pins,
+        normalized_boards,
+        profiles_root,
+        registrations_root,
+    )
 
 
 def _team_override(
@@ -291,6 +320,7 @@ def _read_board(
     now: int,
     heartbeat_seconds: int,
     team_board: dict[str, Any] | None = None,
+    profile_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": config.id,
@@ -327,6 +357,7 @@ def _read_board(
     unknown_assignee_omitted = False
     team_cards = team_board["cards"] if team_board else {}
     dynamic = bool(team_board and team_board.get("dynamic"))
+    known_profiles = TEAM_NAMES if profile_labels is None else profile_labels
     for row in rows:
         raw_assignee = str(row["assignee"] or "").strip()
         status = str(row["status"] or "todo")
@@ -334,13 +365,13 @@ def _read_board(
         title = str(row["title"])
         if team_board:
             profile = raw_assignee or team_board["owner"]
-            if profile not in TEAM_NAMES:
+            if profile not in known_profiles:
                 unknown_assignee_omitted = True
                 continue
             override = _team_override(task_id, title, status, team_cards)
             if status == "ready" and override is None and (not dynamic or not _explicit_evan(title)):
                 continue
-            assignee = TEAM_NAMES[profile]
+            assignee = known_profiles[profile]
             output_status = "blocked" if status == "ready" else status
             block = _team_block(task_id, title, status, blocks, team_cards, dynamic)
         else:
@@ -400,6 +431,7 @@ def build_feed(
     now: int | None = None,
     heartbeat_seconds: int = 45,
     team_config: TeamConfig | None = None,
+    profile_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     timestamp = int(time.time()) if now is None else int(now)
     board_list = list(boards)
@@ -412,6 +444,7 @@ def build_feed(
                 timestamp,
                 heartbeat_seconds,
                 team_config.get(board.id) if team_config is not None else None,
+                profile_labels,
             )
             for board in board_list
         ],
@@ -442,6 +475,108 @@ def _read_json_nofollow(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _stat_stamp(value: os.stat_result) -> tuple[int, int, int, int]:
+    return value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
+
+
+def _read_trusted_json(path: Path) -> tuple[dict[str, Any], os.stat_result] | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            descriptor_stat = os.fstat(handle.fileno())
+            if (
+                not stat.S_ISREG(descriptor_stat.st_mode)
+                or descriptor_stat.st_uid != 0
+                or descriptor_stat.st_mode & 0o022
+            ):
+                return None
+            value = json.load(handle)
+            if _stat_stamp(os.fstat(handle.fileno())) != _stat_stamp(descriptor_stat):
+                return None
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return None
+    return (value, descriptor_stat) if isinstance(value, dict) else None
+
+
+def _discover_local_profiles(
+    profiles_root: Path | None,
+) -> tuple[
+    dict[str, str],
+    tuple[tuple[Path, tuple[int, int, int, int], Path, tuple[int, int, int, int]], ...],
+]:
+    """Return trusted local profile labels and their stat-only cache evidence."""
+    labels = dict(TEAM_NAMES)
+    evidence: list[
+        tuple[Path, tuple[int, int, int, int], Path, tuple[int, int, int, int]]
+    ] = []
+    if profiles_root is None:
+        return labels, ()
+    root_stat = _safe_stat(profiles_root)
+    if root_stat is None or not stat.S_ISDIR(root_stat.st_mode):
+        return labels, ()
+    try:
+        children = sorted(profiles_root.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return labels, ()
+    for directory in children:
+        directory_stat = _safe_stat(directory)
+        if (
+            SAFE_SLUG.fullmatch(directory.name) is None
+            or directory_stat is None
+            or not stat.S_ISDIR(directory_stat.st_mode)
+        ):
+            continue
+        config_path = directory / "config.yaml"
+        config_stat = _safe_stat(config_path)
+        if config_stat is None or not stat.S_ISREG(config_stat.st_mode):
+            continue
+        evidence.append(
+            (directory, _stat_stamp(directory_stat), config_path, _stat_stamp(config_stat))
+        )
+        if directory.name not in labels:
+            labels[directory.name] = "Iris" if directory.name == "iris" else f"Agent · {directory.name}"
+    return labels, tuple(evidence)
+
+
+def _registered_profile(
+    registrations_root: Path | None,
+    directory: Path,
+    slug: str,
+    created_at: int,
+    known_profiles: dict[str, str],
+) -> tuple[str, Path, tuple[int, int, int, int]] | None:
+    """Validate one exact V3 registration without scanning the registry."""
+    if registrations_root is None:
+        return None
+    root_stat = _safe_stat(registrations_root)
+    if root_stat is None or not stat.S_ISDIR(root_stat.st_mode) or stat.S_IMODE(root_stat.st_mode) != 0o700:
+        return None
+    path = registrations_root / f"{slug}.json"
+    loaded = _read_trusted_json(path)
+    if loaded is None:
+        return None
+    value, value_stat = loaded
+    directory_stat = _safe_stat(directory)
+    if directory_stat is None or not stat.S_ISDIR(directory_stat.st_mode):
+        return None
+    if (
+        set(value) != {"slug", "created_at", "default_workdir", "profile", "inode", "device"}
+        or value.get("slug") != slug
+        or type(value.get("created_at")) is not int
+        or value["created_at"] != created_at
+        or value.get("default_workdir") is not None
+        or not isinstance(value.get("profile"), str)
+        or value["profile"] not in known_profiles
+        or type(value.get("inode")) is not int
+        or value["inode"] != directory_stat.st_ino
+        or type(value.get("device")) is not int
+        or value["device"] != directory_stat.st_dev
+    ):
+        return None
+    return value["profile"], path, _stat_stamp(value_stat)
+
+
 def _trusted_optional_file(path: Path) -> bool:
     try:
         value = path.lstat()
@@ -463,7 +598,7 @@ class DiscoveryFeed:
         self.cache_seconds = min(2.0, max(0.0, cache_seconds))
         self._lock = threading.Lock()
         self._cached_at = 0.0
-        self._cached_scope: tuple[Any, ...] | None = None
+        self._cached_scope: tuple[tuple[Any, ...], tuple[Any, ...]] | None = None
         self._cached_feed: dict[str, Any] | None = None
 
     def _unchanged(self) -> bool:
@@ -472,14 +607,43 @@ class DiscoveryFeed:
         root = self.config.boards_root
         if not self._cached_scope or _safe_stat(root) is None:
             return False
-        for directory, stamp, trusted in self._cached_scope:
+        board_scope, profile_scope = self._cached_scope
+        if self.config.profiles_root is not None:
+            profiles_root_stat = _safe_stat(self.config.profiles_root)
+            if profiles_root_stat is None or not stat.S_ISDIR(profiles_root_stat.st_mode):
+                return False
+        if self.config.registrations_root is not None:
+            registrations_root_stat = _safe_stat(self.config.registrations_root)
+            if (registrations_root_stat is None or not stat.S_ISDIR(registrations_root_stat.st_mode)
+                    or stat.S_IMODE(registrations_root_stat.st_mode) != 0o700):
+                return False
+        for directory, directory_stamp, config_path, stamp in profile_scope:
+            directory_stat = _safe_stat(directory)
+            if (
+                directory_stat is None
+                or not stat.S_ISDIR(directory_stat.st_mode)
+                or _stat_stamp(directory_stat) != directory_stamp
+            ):
+                return False
+            config_stat = _safe_stat(config_path)
+            if config_stat is None or not stat.S_ISREG(config_stat.st_mode) or _stat_stamp(config_stat) != stamp:
+                return False
+        for directory, stamp, trusted, registration_path, registration_stamp in board_scope:
             if _safe_stat(directory) is None:
                 return False
             meta = _safe_stat(directory / "board.json")
-            if meta is None or (meta.st_ino, meta.st_ctime_ns) != stamp:
+            if meta is None or _stat_stamp(meta) != stamp:
                 return False
             if not trusted or not self._trusted_files(directory):
                 return False
+            if registration_path is not None:
+                registration_stat = _safe_stat(registration_path)
+                if (
+                    registration_stat is None
+                    or not stat.S_ISREG(registration_stat.st_mode)
+                    or _stat_stamp(registration_stat) != registration_stamp
+                ):
+                    return False
         return True
 
     @staticmethod
@@ -488,18 +652,21 @@ class DiscoveryFeed:
             "kanban.db", "kanban.db-wal", "kanban.db-shm", "kanban.db-journal"
         ))
 
-    def _scope(self) -> tuple[tuple[Any, ...], list[BoardConfig], TeamConfig]:
+    def _scope(
+        self,
+    ) -> tuple[tuple[tuple[Any, ...], tuple[Any, ...]], list[BoardConfig], TeamConfig, dict[str, str]]:
         root = self.config.boards_root
         entries: list[tuple[Any, ...]] = []
         boards: list[BoardConfig] = []
         team_config: TeamConfig = {}
+        profile_labels, profile_scope = _discover_local_profiles(self.config.profiles_root)
         root_stat = _safe_stat(root)
         if root_stat is None or not stat.S_ISDIR(root_stat.st_mode):
-            return (), boards, team_config
+            return ((), profile_scope), boards, team_config, profile_labels
         try:
             children = sorted(root.iterdir(), key=lambda item: item.name)
         except OSError:
-            return (), boards, team_config
+            return ((), profile_scope), boards, team_config, profile_labels
         for directory in children:
             directory_stat = _safe_stat(directory)
             if directory.name.startswith("_") or directory_stat is None or not stat.S_ISDIR(directory_stat.st_mode):
@@ -520,19 +687,40 @@ class DiscoveryFeed:
                 continue
             workdir = meta.get("default_workdir")
             profile = self.config.workdirs.get(workdir) if isinstance(workdir, str) else None
+            registration_path: Path | None = None
+            registration_stamp: tuple[int, int, int, int] | None = None
             if profile is None:
                 pin = self.config.pins.get(slug)
-                if pin is None or pin["created_at"] != created_at or pin["default_workdir"] != workdir:
-                    continue
-                profile = pin["profile"]
+                if pin is not None and pin["created_at"] == created_at and pin["default_workdir"] == workdir:
+                    profile = pin["profile"]
+                elif workdir is None:
+                    registration = _registered_profile(
+                        self.config.registrations_root,
+                        directory,
+                        slug,
+                        created_at,
+                        profile_labels,
+                    )
+                    if registration is not None:
+                        profile, registration_path, registration_stamp = registration
+            if profile is None:
+                continue
             override = self.config.boards.get(slug, {})
             owner = override.get("owner") or profile
             db_path = directory / "kanban.db"
             trusted_db = self._trusted_files(directory)
-            entries.append((directory, (meta_stat.st_ino, meta_stat.st_ctime_ns), trusted_db))
+            entries.append(
+                (
+                    directory,
+                    _stat_stamp(meta_stat),
+                    trusted_db,
+                    registration_path,
+                    registration_stamp,
+                )
+            )
             boards.append(BoardConfig(slug, name, db_path, trusted_db=trusted_db))
             team_config[slug] = {"owner": owner, "cards": override.get("cards", {}), "dynamic": True}
-        return tuple(entries), boards, team_config
+        return (tuple(entries), profile_scope), boards, team_config, profile_labels
 
     def build(self, *, now: int | None = None) -> dict[str, Any]:
         with self._lock:
@@ -543,12 +731,13 @@ class DiscoveryFeed:
                 and self._unchanged()
             ):
                 return self._cached_feed
-            scope, boards, team_config = self._scope()
+            scope, boards, team_config, profile_labels = self._scope()
             result = build_feed(
                 boards,
                 now=now,
                 heartbeat_seconds=self.heartbeat_seconds,
                 team_config=team_config,
+                profile_labels=profile_labels,
             )
             self._cached_scope = scope
             self._cached_at = time.monotonic()

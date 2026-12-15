@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { type HermesBoard, reconcileAgents, retainUnavailableBoards } from '../src/hermes/model.js';
+import {
+  type HermesBoard,
+  reconcileAgents,
+  retainUnavailableBoards,
+  TEAM_ASSIGNEES,
+} from '../src/hermes/model.js';
+import { teamDecisions } from '../src/hermes/workload.js';
 
 const board: HermesBoard = {
   id: 'alpha',
@@ -90,5 +96,100 @@ describe('reconcileAgents', () => {
       'Live work',
       'Review beta',
     ]);
+  });
+
+  it('keeps the resting trio first and adds every backend-authorized team identity unchanged', () => {
+    const result = reconcileAgents(
+      [
+        {
+          ...board,
+          agents: [
+            {
+              ...board.agents[0],
+              avatar_id: 2_100_001,
+              assignee: 'Iris',
+              cards: [{ ...board.agents[0].cards[0], title: 'Décision Iris' }],
+            },
+            {
+              ...board.agents[0],
+              avatar_id: 2_100_001,
+              assignee: 'Agent · seo_safe-1.0',
+              cards: [{ ...board.agents[0].cards[1], title: 'Audit profil' }],
+            },
+          ],
+        },
+      ],
+      true,
+    );
+
+    expect(result.map(({ assignee }) => assignee)).toEqual([
+      ...TEAM_ASSIGNEES,
+      'Agent · seo_safe-1.0',
+      'Iris',
+    ]);
+    expect(result.find(({ assignee }) => assignee === 'Iris')?.cards[0].title).toBe('Décision Iris');
+    expect(result.find(({ assignee }) => assignee === 'Agent · seo_safe-1.0')?.cards[0].title).toBe(
+      'Audit profil',
+    );
+  });
+
+  it('keeps fixed and dynamic team ids unique and stable across arrivals and departures', () => {
+    const agent = (assignee: string) => ({
+      ...board.agents[0],
+      avatar_id: 2_100_001,
+      assignee,
+    });
+    const snapshot = (assignees: string[]) =>
+      reconcileAgents(
+        [{ ...board, agents: assignees.map(agent) }],
+        true,
+      );
+    const irisOnly = snapshot(['Iris']);
+    const together = snapshot(['Agent · futur', 'Iris', 'Pingouin']);
+    const futureOnly = snapshot(['Agent · futur']);
+
+    expect(irisOnly.slice(0, 3).map(({ id }) => id)).toEqual([2_100_001, 2_100_002, 2_100_003]);
+    expect(together.slice(0, 3).map(({ id }) => id)).toEqual([2_100_001, 2_100_002, 2_100_003]);
+    expect(new Set(together.map(({ id }) => id)).size).toBe(together.length);
+    expect(together.find(({ assignee }) => assignee === 'Iris')?.id).toBe(
+      irisOnly.find(({ assignee }) => assignee === 'Iris')?.id,
+    );
+    expect(together.find(({ assignee }) => assignee === 'Agent · futur')?.id).toBe(
+      futureOnly.find(({ assignee }) => assignee === 'Agent · futur')?.id,
+    );
+  });
+
+  it('keeps decisions from dynamic identities addressable by their own rendered agent', () => {
+    const [decision] = teamDecisions(
+      reconcileAgents(
+        [
+          {
+            ...board,
+            agents: [
+              {
+                ...board.agents[0],
+                assignee: 'Iris',
+                cards: [
+                  {
+                    ...board.agents[0].cards[0],
+                    block: { kind: 'evan', reason: 'Choisir la variante' },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        true,
+      ),
+    );
+
+    expect(decision).toEqual(
+      expect.objectContaining({ assignee: 'Iris', reason: 'Choisir la variante' }),
+    );
+    expect(decision.agentId).toBe(
+      reconcileAgents([{ ...board, agents: [{ ...board.agents[0], assignee: 'Iris' }] }], true).find(
+        ({ assignee }) => assignee === 'Iris',
+      )?.id,
+    );
   });
 });

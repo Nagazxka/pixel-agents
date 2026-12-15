@@ -45,6 +45,39 @@ export const TEAM_ASSIGNEES = ['Pingouin', 'Ruel', 'Salomon'] as const;
 const teamAgentIds = new Map<string, number>(
   TEAM_ASSIGNEES.map((name, index) => [name, 2_100_001 + index]),
 );
+const fixedTeamAgentIds = new Set(teamAgentIds.values());
+
+function dynamicTeamAgentId(assignee: string): number {
+  let high = 2_166_136_261;
+  let low = 5_381;
+  for (let index = 0; index < assignee.length; index += 1) {
+    const code = assignee.charCodeAt(index);
+    high = Math.imul(high ^ code, 16_777_619);
+    low = Math.imul(low, 33) ^ code;
+  }
+  return (high >>> 0) * 0x20_0000 + (low & 0x1f_ffff);
+}
+
+function dynamicTeamAgentIds(boards: readonly HermesBoard[]): Map<string, number> {
+  const assignees = [
+    ...new Set(
+      boards.flatMap((board) =>
+        board.agents
+          .map(({ assignee }) => assignee)
+          .filter((assignee) => !teamAgentIds.has(assignee)),
+      ),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+  const used = new Set(fixedTeamAgentIds);
+  return new Map(
+    assignees.map((assignee) => {
+      let id = dynamicTeamAgentId(assignee);
+      while (used.has(id)) id = id === Number.MAX_SAFE_INTEGER ? 0 : id + 1;
+      used.add(id);
+      return [assignee, id];
+    }),
+  );
+}
 
 export interface ReconciledAgent {
   id: number;
@@ -88,11 +121,11 @@ export function retainUnavailableBoards(
 
 export function reconcileAgents(boards: HermesBoard[], team = false): ReconciledAgent[] {
   const agents = new Map<string, ReconciledAgent>();
+  const dynamicIds = team ? dynamicTeamAgentIds(boards) : new Map<string, number>();
   const usedIds = new Set<number>();
   for (const board of boards) {
     const scope = instanceId(board);
     for (const source of board.agents) {
-      if (team && !teamAgentIds.has(source.assignee)) continue;
       const key = JSON.stringify(team ? ['team', source.assignee] : [scope, source.assignee]);
       const existing = agents.get(key);
       const stale = board.source_state === 'unavailable';
@@ -108,9 +141,13 @@ export function reconcileAgents(boards: HermesBoard[], team = false): Reconciled
           stale && card.heartbeat_state === 'live' ? ('stale' as const) : card.heartbeat_state,
       }));
       if (!existing) {
-        let id = (team && teamAgentIds.get(source.assignee)) || source.avatar_id;
-        while (usedIds.has(id)) id = id === Number.MAX_SAFE_INTEGER ? 0 : id + 1;
-        usedIds.add(id);
+        let id = team
+          ? (teamAgentIds.get(source.assignee) ?? dynamicIds.get(source.assignee)!)
+          : source.avatar_id;
+        if (!team) {
+          while (usedIds.has(id)) id = id === Number.MAX_SAFE_INTEGER ? 0 : id + 1;
+          usedIds.add(id);
+        }
         agents.set(key, {
           id,
           assignee: source.assignee,
@@ -141,7 +178,13 @@ export function reconcileAgents(boards: HermesBoard[], team = false): Reconciled
         cards: [],
       });
     }
-    return TEAM_ASSIGNEES.map((assignee) => agents.get(JSON.stringify(['team', assignee]))!);
+    const fixed = TEAM_ASSIGNEES.map(
+      (assignee) => agents.get(JSON.stringify(['team', assignee]))!,
+    );
+    const dynamic = [...agents.values()]
+      .filter(({ assignee }) => !teamAgentIds.has(assignee))
+      .sort((a, b) => a.assignee.localeCompare(b.assignee));
+    return [...fixed, ...dynamic];
   }
   return [...agents.values()].sort(
     (a, b) =>

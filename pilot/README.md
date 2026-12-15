@@ -98,6 +98,24 @@ The endpoint keeps the existing JSON/UI contract. Known profiles are displayed a
 
 Discovery does no periodic work. Concurrent GETs share one in-memory result behind a lock for at most two seconds, with a scope check before reuse. SQLite is opened read-only/query-only with a 25 ms busy timeout; only active rows and the latest blocked event for active blocked cards are queried. The 500 ms whole-feed figure is a target at the current board count, not a hard real-time guarantee.
 
+## Professional boards without a default workspace
+
+For dynamic discovery only, configure `profiles_root` (trusted local profile directories) and `registrations_root` (private root-owned directory outside the release, mode 0700). The observer never writes either. A matching professional workdir or legacy pin still suffices. For a new agency board without a default workdir use the local operator installed from `pilot/room_board.py`, not an unqualified native create:
+
+```sh
+solistern-board create example-pro --owner iris --name 'Agency example'
+solistern-board audit
+```
+
+This invokes the native CLI without switching boards. Set the real workspace on each task. Only after independently verifying a pre-existing, unclassified board as wholly professional, use its exact generation from the local audit:
+
+```sh
+solistern-board register example-pro --owner iris --created-at 1234567890
+solistern-board revoke example-pro --created-at 1234567890
+```
+
+The second command withdraws the separate registration, retaining a historical receipt; it does not revoke a separate workdir or legacy pin. Recheck the live feed after each change. Never register mixed or personal boards. A conflicting identity or prior registration must be investigated, not overwritten. If native creation fails, check the directory and metadata before any retry: the reserved slug is intentionally not deleted. No scheduled job is required. The observer only uses local profile identity for display on admitted boards, never as proof of board access. Keep titles and decision reasons appropriate for the whole agency.
+
 ## Agent convention
 
 - Set a professional, allowlisted `default_workdir` when creating a board. Use a reviewed exact pin only for a legacy board whose identity and expected path are already known.
