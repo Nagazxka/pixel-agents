@@ -41,6 +41,70 @@ An installation can contain several boards. By default they share the `local` in
 
 Boards with the same instance ID must use the same display label. Workspace IDs must still be unique across the pilot. This configuration reads only the existing allowlisted local SQLite paths; it does not connect to a remote host, import a database, or discover agents. The same bot name can appear in separate instances without mixing its cards.
 
+## Dynamic board discovery (opt-in)
+
+Dynamic mode replaces the `--workspace`, `--workspace-instance`, and `--team-config` arguments. It discovers only active direct children of one private, root-owned boards directory:
+
+```bash
+python3 -m pilot.hermes_server \
+  --dist dist/webview \
+  --discovery-config /root/private/hermes-room-discovery.json \
+  --port 8765
+```
+
+The JSON file has this exact top-level shape:
+
+```json
+{
+  "boards_root": "/root/.hermes/kanban/boards",
+  "workdirs": {
+    "/srv/agency/engineering": "sourcing",
+    "/srv/agency/seo": "seo",
+    "/srv/agency/operations": "default"
+  },
+  "pins": {
+    "legacy-board": {
+      "created_at": 1797000000,
+      "default_workdir": null,
+      "profile": "sourcing"
+    },
+    "mixed-legacy-board": {
+      "created_at": 1797000001,
+      "default_workdir": "/root/legacy-exact-path",
+      "profile": "seo"
+    }
+  },
+  "boards": {
+    "legacy-board": {
+      "owner": "sourcing",
+      "cards": {
+        "t_exact": {
+          "title": "Exact historical title",
+          "status": "blocked",
+          "kind": "followup",
+          "reason": "Confirmed follow-up"
+        }
+      }
+    }
+  }
+}
+```
+
+`workdirs` is the primary allowlist: `board.json.default_workdir` must equal a configured absolute path exactly. `pins` is only for verified legacy boards and must match the directory slug, `created_at`, and the exact expected `default_workdir` (including `null`); changing any of those values revokes the pin. A `boards` entry never authorizes a source. It only supplies an optional known owner and exact title/status-bound historical `evan` or `followup` card exceptions, independently of the currently discovered list.
+
+The boards root must be root-owned and not writable by group or others. The pilot rejects indirect children, `_archived`, archived metadata, mismatched slugs, symlinked board directories/metadata/databases, unsafe database files, and unauthorized workdirs before task projection. Missing, locked, malformed, or incompatible databases remain visible as `unavailable` without hiding healthy boards. Metadata names and owner mapping are reread when the scope changes. No board names, task assignees, or path prefixes grant access.
+
+The endpoint keeps the existing JSON/UI contract. Known profiles are displayed as Pingouin (`sourcing`), Ruel (`seo`), and Salomon (`default`). An unassigned active card uses the board's known owner; an unknown assignee is never reassigned and produces a generic board warning without exposing that name. `ready` is shown as an Evan gate only when its title explicitly contains `GATE EVAN` or `Evan:`. A blocked `needs_input` card is an Evan gate only when its title or latest blocked reason contains the same explicit marker. Other human blocks and incidents are sanitized; task bodies, comments, raw incident paths, and historical event streams are not returned.
+
+Discovery does no periodic work. Concurrent GETs share one in-memory result behind a lock for at most two seconds, with a scope check before reuse. SQLite is opened read-only/query-only with a 25 ms busy timeout; only active rows and the latest blocked event for active blocked cards are queried. The 500 ms whole-feed figure is a target at the current board count, not a hard real-time guarantee.
+
+## Agent convention
+
+- Set a professional, allowlisted `default_workdir` when creating a board. Use a reviewed exact pin only for a legacy board whose identity and expected path are already known.
+- Keep one canonical decision card per decision and refer to that board slug plus card ID through later phases. Different decisions remain different cards.
+- After Evan answers, the responsible agent records the answer through the normal Kanban workflow, checks dependencies or transfer acceptance, and closes that same canonical card. A chat answer alone is invisible to the room.
+- The pilot never creates, edits, unblocks, closes, archives, or otherwise writes a Kanban card.
+
 The overview shows two islands of four workstations. Focus mode uses all eight for the selected instance and is automatic on compact screens or when more than two instances are configured. Bots without a workstation remain inspectable in the roster. Selecting a bot opens its detail beside the room on desktop (below in portrait); closing it returns the full scene width.
 
 ## Tests

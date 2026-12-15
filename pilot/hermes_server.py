@@ -7,8 +7,11 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import os
 import re
 import sqlite3
+import stat
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -31,6 +34,15 @@ class BoardConfig:
     db_path: Path
     instance_id: str = "local"
     instance_label: str = "Hermes local"
+    trusted_db: bool = True
+
+
+@dataclass(frozen=True)
+class DiscoveryConfig:
+    boards_root: Path
+    workdirs: dict[str, str]
+    pins: dict[str, dict[str, Any]]
+    boards: TeamConfig
 
 
 def _avatar_id(assignee: str, instance_id: str) -> int:
@@ -47,14 +59,31 @@ def _heartbeat_state(status: str, heartbeat: int | None, now: int, threshold: in
     return "live" if 0 <= now - heartbeat <= threshold else "stale"
 
 
-def _blocked_events(db: sqlite3.Connection) -> dict[str, dict[str, str]]:
+def _safe_public_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    label = value.strip()
+    if not label or len(label) > 200 or any(ord(character) < 32 or ord(character) == 127 for character in label):
+        return None
+    return label
+
+
+def _blocked_events(db: sqlite3.Connection, task_ids: list[str]) -> dict[str, dict[str, str]]:
+    if not task_ids:
+        return {}
+    placeholders = ",".join("?" for _ in task_ids)
     rows = db.execute(
-        """
-        SELECT task_id, payload
-        FROM task_events
-        WHERE kind = 'blocked'
-        ORDER BY id DESC
-        """
+        f"""
+        SELECT event.task_id, event.payload
+        FROM task_events AS event
+        JOIN (
+            SELECT task_id, MAX(id) AS id
+            FROM task_events
+            WHERE kind = 'blocked' AND task_id IN ({placeholders})
+            GROUP BY task_id
+        ) AS latest ON latest.id = event.id
+        """,
+        task_ids,
     )
     found: dict[str, dict[str, str]] = {}
     for task_id, payload in rows:
@@ -119,6 +148,101 @@ def load_team_config(path: Path, boards: Iterable[BoardConfig]) -> TeamConfig:
     return result
 
 
+def load_discovery_config(path: Path) -> DiscoveryConfig:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid discovery config: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != {"boards_root", "workdirs", "pins", "boards"}:
+        raise ValueError("discovery config requires boards_root, workdirs, pins and boards")
+    root = Path(value["boards_root"]) if isinstance(value["boards_root"], str) else Path()
+    if not root.is_absolute() or root.is_symlink():
+        raise ValueError("boards_root must be an absolute non-symlink directory")
+    try:
+        root_stat = root.stat()
+    except OSError as exc:
+        raise ValueError(f"invalid boards_root: {exc}") from exc
+    if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != 0 or root_stat.st_mode & 0o022:
+        raise ValueError("boards_root must be a root-owned directory not writable by group or others")
+
+    workdirs = value["workdirs"]
+    if not isinstance(workdirs, dict) or not workdirs:
+        raise ValueError("workdirs must be a non-empty object")
+    normalized_workdirs: dict[str, str] = {}
+    for workdir, profile in workdirs.items():
+        if (
+            not isinstance(workdir, str)
+            or not Path(workdir).is_absolute()
+            or not isinstance(profile, str)
+            or profile not in TEAM_NAMES
+        ):
+            raise ValueError("workdirs must map absolute paths to known profiles")
+        normalized_workdirs[workdir] = profile
+
+    pins = value["pins"]
+    if not isinstance(pins, dict):
+        raise ValueError("pins must be an object")
+    normalized_pins: dict[str, dict[str, Any]] = {}
+    for slug, pin in pins.items():
+        if (
+            not isinstance(slug, str)
+            or not slug
+            or not isinstance(pin, dict)
+            or set(pin) != {"created_at", "default_workdir", "profile"}
+            or type(pin["created_at"]) is not int
+            or (
+                pin["default_workdir"] is not None
+                and (
+                    not isinstance(pin["default_workdir"], str)
+                    or not Path(pin["default_workdir"]).is_absolute()
+                )
+            )
+            or not isinstance(pin["profile"], str)
+            or pin["profile"] not in TEAM_NAMES
+        ):
+            raise ValueError(f"invalid discovery pin: {slug}")
+        normalized_pins[slug] = {
+            "created_at": pin["created_at"],
+            "default_workdir": pin["default_workdir"],
+            "profile": pin["profile"],
+        }
+
+    boards = value["boards"]
+    if not isinstance(boards, dict):
+        raise ValueError("boards must be an object")
+    normalized_boards: TeamConfig = {}
+    for slug, board in boards.items():
+        if not isinstance(slug, str) or not slug or not isinstance(board, dict) or not set(board) <= {"owner", "cards"}:
+            raise ValueError(f"invalid discovery board override: {slug}")
+        owner = board.get("owner")
+        if owner is not None and (not isinstance(owner, str) or owner not in TEAM_NAMES):
+            raise ValueError(f"invalid discovery owner: {slug}")
+        cards = board.get("cards", {})
+        if not isinstance(cards, dict):
+            raise ValueError(f"invalid discovery cards: {slug}")
+        normalized_cards: dict[str, dict[str, str]] = {}
+        for card_id, card in cards.items():
+            if (
+                not isinstance(card_id, str)
+                or not card_id
+                or not isinstance(card, dict)
+                or set(card) != {"status", "kind", "reason", "title"}
+                or card.get("status") not in {"blocked", "ready"}
+                or card.get("kind") not in {"evan", "followup"}
+                or card.get("status") == "ready" and card.get("kind") != "evan"
+                or any(not isinstance(card.get(key), str) or not card[key].strip() for key in ("reason", "title"))
+            ):
+                raise ValueError(f"invalid discovery card override: {slug}/{card_id}")
+            normalized_cards[card_id] = {
+                "status": card["status"],
+                "kind": card["kind"],
+                "reason": card["reason"].strip(),
+                "title": card["title"].strip(),
+            }
+        normalized_boards[slug] = {"owner": owner, "cards": normalized_cards}
+    return DiscoveryConfig(root, normalized_workdirs, normalized_pins, normalized_boards)
+
+
 def _team_override(
     task_id: str, title: str, status: str, cards: dict[str, dict[str, str]]
 ) -> dict[str, str] | None:
@@ -128,19 +252,34 @@ def _team_override(
     return override
 
 
+def _explicit_evan(text: str) -> bool:
+    return re.search(r"(?i)(?:^|[\s—–-])(?:gate\s+evan\b|evan\s*:)", text) is not None
+
+
 def _team_block(
     task_id: str,
     title: str,
     status: str,
     blocks: dict[str, dict[str, str]],
     cards: dict[str, dict[str, str]],
+    dynamic: bool,
 ) -> dict[str, str] | None:
     override = _team_override(task_id, title, status, cards)
     if override is not None:
         return {"kind": override["kind"], "reason": override["reason"]}
+    if dynamic and status == "ready":
+        return {"kind": "evan", "reason": title} if _explicit_evan(title) else None
     if status != "blocked":
         return None
     block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"})
+    if dynamic and block["kind"] == "needs_input":
+        if _explicit_evan(block["reason"]):
+            return {"kind": "evan", "reason": block["reason"]}
+        if _explicit_evan(title):
+            return {"kind": "evan", "reason": title}
+        return {"kind": "needs_input", "reason": "Blocage en cours"}
+    if dynamic:
+        return {"kind": "incident", "reason": "Incident en cours"}
     if block["kind"] == "needs_input" and block["reason"].startswith(("Evan :", "Evan:")):
         return {"kind": "evan", "reason": block["reason"]}
     kind = "needs_input" if block["kind"] == "evan" else block["kind"]
@@ -162,11 +301,12 @@ def _read_board(
         "message": "Board unavailable",
         "agents": [],
     }
+    if config.db_path.is_symlink() or not config.trusted_db:
+        return base
     try:
-        with closing(sqlite3.connect(config.db_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        with closing(sqlite3.connect(config.db_path.as_uri() + "?mode=ro", uri=True, timeout=0.025)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only = ON")
-            blocks = _blocked_events(db)
             visible_statuses = "'running', 'blocked', 'review', 'in_review', 'ready'" if team_board else "'running', 'blocked', 'review', 'in_review'"
             rows = db.execute(
                 f"""
@@ -178,11 +318,15 @@ def _read_board(
                 ORDER BY t.id DESC
                 """
             ).fetchall()
+            blocked_ids = [str(row["id"]) for row in rows if row["status"] == "blocked"]
+            blocks = _blocked_events(db, blocked_ids)
     except (OSError, sqlite3.Error):
         return base
 
     by_assignee: dict[str, list[dict[str, Any]]] = {}
+    unknown_assignee_omitted = False
     team_cards = team_board["cards"] if team_board else {}
+    dynamic = bool(team_board and team_board.get("dynamic"))
     for row in rows:
         raw_assignee = str(row["assignee"] or "").strip()
         status = str(row["status"] or "todo")
@@ -191,20 +335,24 @@ def _read_board(
         if team_board:
             profile = raw_assignee or team_board["owner"]
             if profile not in TEAM_NAMES:
+                unknown_assignee_omitted = True
                 continue
             override = _team_override(task_id, title, status, team_cards)
-            if status == "ready" and (override is None or override["kind"] != "evan"):
+            if status == "ready" and override is None and (not dynamic or not _explicit_evan(title)):
                 continue
             assignee = TEAM_NAMES[profile]
             output_status = "blocked" if status == "ready" else status
-            block = _team_block(task_id, title, status, blocks, team_cards)
+            block = _team_block(task_id, title, status, blocks, team_cards, dynamic)
         else:
             profile = raw_assignee or "Unassigned"
             assignee = profile
             output_status = status
             block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"}) if status == "blocked" else None
         heartbeat_values = [row["last_heartbeat_at"], row["run_heartbeat_at"]]
-        heartbeat = max((int(value) for value in heartbeat_values if value is not None), default=None)
+        try:
+            heartbeat = max((int(value) for value in heartbeat_values if value is not None), default=None)
+        except (ValueError, TypeError, OverflowError):
+            return base
         card = {
             "id": task_id,
             "title": title,
@@ -238,7 +386,12 @@ def _read_board(
             }
         )
     agents.sort(key=lambda agent: (STATUS_PRIORITY.get(agent["visual_status"], 8), agent["assignee"]))
-    return {**base, "source_state": "ok", "message": None, "agents": agents}
+    message = (
+        "Some cards are unavailable because their assignee is not configured"
+        if dynamic and unknown_assignee_omitted
+        else None
+    )
+    return {**base, "source_state": "ok", "message": message, "agents": agents}
 
 
 def build_feed(
@@ -266,6 +419,141 @@ def build_feed(
     if team_config is not None:
         feed["team"] = True
     return feed
+
+
+def _safe_stat(path: Path) -> os.stat_result | None:
+    try:
+        value = path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(value.st_mode) or value.st_uid != 0 or value.st_mode & 0o022:
+        return None
+    return value
+
+
+def _read_json_nofollow(path: Path) -> dict[str, Any] | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _trusted_optional_file(path: Path) -> bool:
+    try:
+        value = path.lstat()
+    except OSError:
+        return True
+    return _safe_stat(path) is not None and stat.S_ISREG(value.st_mode)
+
+
+class DiscoveryFeed:
+    def __init__(
+        self,
+        config: DiscoveryConfig,
+        *,
+        heartbeat_seconds: int = 45,
+        cache_seconds: float = 2.0,
+    ) -> None:
+        self.config = config
+        self.heartbeat_seconds = heartbeat_seconds
+        self.cache_seconds = min(2.0, max(0.0, cache_seconds))
+        self._lock = threading.Lock()
+        self._cached_at = 0.0
+        self._cached_scope: tuple[Any, ...] | None = None
+        self._cached_feed: dict[str, Any] | None = None
+
+    def _unchanged(self) -> bool:
+        # Only previously published sources can leak on a cache hit. New boards
+        # are discovered at the next refresh (at most two seconds later).
+        root = self.config.boards_root
+        if not self._cached_scope or _safe_stat(root) is None:
+            return False
+        for directory, stamp, trusted in self._cached_scope:
+            if _safe_stat(directory) is None:
+                return False
+            meta = _safe_stat(directory / "board.json")
+            if meta is None or (meta.st_ino, meta.st_ctime_ns) != stamp:
+                return False
+            if not trusted or not self._trusted_files(directory):
+                return False
+        return True
+
+    @staticmethod
+    def _trusted_files(directory: Path) -> bool:
+        return all(_trusted_optional_file(directory / name) for name in (
+            "kanban.db", "kanban.db-wal", "kanban.db-shm", "kanban.db-journal"
+        ))
+
+    def _scope(self) -> tuple[tuple[Any, ...], list[BoardConfig], TeamConfig]:
+        root = self.config.boards_root
+        entries: list[tuple[Any, ...]] = []
+        boards: list[BoardConfig] = []
+        team_config: TeamConfig = {}
+        root_stat = _safe_stat(root)
+        if root_stat is None or not stat.S_ISDIR(root_stat.st_mode):
+            return (), boards, team_config
+        try:
+            children = sorted(root.iterdir(), key=lambda item: item.name)
+        except OSError:
+            return (), boards, team_config
+        for directory in children:
+            directory_stat = _safe_stat(directory)
+            if directory.name.startswith("_") or directory_stat is None or not stat.S_ISDIR(directory_stat.st_mode):
+                continue
+            meta_path = directory / "board.json"
+            meta_stat = _safe_stat(meta_path)
+            if meta_stat is None or not stat.S_ISREG(meta_stat.st_mode):
+                continue
+            meta = _read_json_nofollow(meta_path)
+            if meta is None:
+                continue
+            slug = meta.get("slug")
+            name = _safe_public_label(meta.get("name"))
+            created_at = meta.get("created_at")
+            if slug != directory.name or name is None or type(created_at) is not int:
+                continue
+            if meta.get("archived") is not False:
+                continue
+            workdir = meta.get("default_workdir")
+            profile = self.config.workdirs.get(workdir) if isinstance(workdir, str) else None
+            if profile is None:
+                pin = self.config.pins.get(slug)
+                if pin is None or pin["created_at"] != created_at or pin["default_workdir"] != workdir:
+                    continue
+                profile = pin["profile"]
+            override = self.config.boards.get(slug, {})
+            owner = override.get("owner") or profile
+            db_path = directory / "kanban.db"
+            trusted_db = self._trusted_files(directory)
+            entries.append((directory, (meta_stat.st_ino, meta_stat.st_ctime_ns), trusted_db))
+            boards.append(BoardConfig(slug, name, db_path, trusted_db=trusted_db))
+            team_config[slug] = {"owner": owner, "cards": override.get("cards", {}), "dynamic": True}
+        return tuple(entries), boards, team_config
+
+    def build(self, *, now: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            monotonic_now = time.monotonic()
+            if (
+                self._cached_feed is not None
+                and monotonic_now - self._cached_at < self.cache_seconds
+                and self._unchanged()
+            ):
+                return self._cached_feed
+            scope, boards, team_config = self._scope()
+            result = build_feed(
+                boards,
+                now=now,
+                heartbeat_seconds=self.heartbeat_seconds,
+                team_config=team_config,
+            )
+            self._cached_scope = scope
+            self._cached_at = time.monotonic()
+            self._cached_feed = result
+            return result
 
 
 def resolve_static_path(dist_root: Path, request_path: str) -> Path | None:
@@ -316,11 +604,7 @@ class PilotHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/hermes":
             payload = json.dumps(
-                build_feed(
-                    server.boards,
-                    heartbeat_seconds=server.heartbeat_seconds,
-                    team_config=server.team_config,
-                ),
+                server.build_feed(),
                 ensure_ascii=False,
                 separators=(",", ":"),
             ).encode("utf-8")
@@ -362,6 +646,7 @@ class PilotServer(ThreadingHTTPServer):
         boards: list[BoardConfig],
         heartbeat_seconds: int,
         team_config: TeamConfig | None = None,
+        discovery_feed: DiscoveryFeed | None = None,
     ) -> None:
         if address[0] != "127.0.0.1":
             raise ValueError("pilot is loopback-only")
@@ -372,6 +657,16 @@ class PilotServer(ThreadingHTTPServer):
         self.boards = boards
         self.heartbeat_seconds = heartbeat_seconds
         self.team_config = team_config
+        self.discovery_feed = discovery_feed
+
+    def build_feed(self) -> dict[str, Any]:
+        if self.discovery_feed is not None:
+            return self.discovery_feed.build()
+        return build_feed(
+            self.boards,
+            heartbeat_seconds=self.heartbeat_seconds,
+            team_config=self.team_config,
+        )
 
 
 def _parse_workspace(value: str) -> BoardConfig:
@@ -411,9 +706,10 @@ def configure_instances(boards: list[BoardConfig], specifications: Iterable[str]
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=Path("dist/webview"))
-    parser.add_argument("--workspace", action="append", type=_parse_workspace, required=True)
+    parser.add_argument("--workspace", action="append", type=_parse_workspace, default=[])
     parser.add_argument("--workspace-instance", action="append", default=[], metavar="BOARD=INSTANCE_ID=LABEL")
     parser.add_argument("--team-config", type=Path, metavar="/absolute/path/team.json")
+    parser.add_argument("--discovery-config", type=Path, metavar="/absolute/path/discovery.json")
     parser.add_argument("--host", choices=["127.0.0.1"], default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--heartbeat-seconds", type=int, default=45)
@@ -421,8 +717,17 @@ def main() -> None:
     if not args.dist.is_dir():
         parser.error(f"compiled dist does not exist: {args.dist}")
     try:
+        if bool(args.workspace) == bool(args.discovery_config):
+            raise ValueError("choose either --workspace or --discovery-config")
+        if args.discovery_config and (args.workspace_instance or args.team_config):
+            raise ValueError("--workspace-instance and --team-config are static-mode options")
         boards = configure_instances(args.workspace, args.workspace_instance)
         team_config = load_team_config(args.team_config, boards) if args.team_config else None
+        discovery_feed = (
+            DiscoveryFeed(load_discovery_config(args.discovery_config), heartbeat_seconds=max(1, args.heartbeat_seconds))
+            if args.discovery_config
+            else None
+        )
     except ValueError as exc:
         parser.error(str(exc))
     server = PilotServer(
@@ -431,6 +736,7 @@ def main() -> None:
         boards,
         max(1, args.heartbeat_seconds),
         team_config,
+        discovery_feed,
     )
     print(f"Hermes pilot: http://{args.host}:{server.server_port}/hermes")
     try:
