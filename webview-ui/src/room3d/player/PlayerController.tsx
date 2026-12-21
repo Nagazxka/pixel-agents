@@ -11,7 +11,7 @@ import { type Rig, ThirdPersonCamera } from './ThirdPersonCamera';
 const DRAG_SPEED = 0.005;
 const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 const STRIDE = 3.4;
-// Keep both gates in the initial portrait frame without changing the saved rig.
+// Keep the gates and workshop racks in frame without changing the saved rig.
 const GATE_FRAME_ASPECT = 1.95;
 function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
   const { keys } = gate;
@@ -112,9 +112,11 @@ export function PlayerController({
   const phase = useRef(0);
   useFrame(({ size }, dt) => {
     const zoom =
-      zone === 'belvedere' && size.width < size.height
-        ? size.width / size.height / GATE_FRAME_ASPECT
-        : 1;
+      zone === 'pingouin'
+        ? Math.min(1, size.width / size.height)
+        : zone === 'belvedere' && size.width < size.height
+          ? size.width / size.height / GATE_FRAME_ASPECT
+          : 1;
     if (camera.zoom !== zoom) {
       camera.zoom = zoom;
       camera.updateProjectionMatrix();

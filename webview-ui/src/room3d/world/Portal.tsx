@@ -10,10 +10,15 @@ const [mint, amber] = ink.orbits;
 export function Portal({ destination }: { destination: keyof typeof portals }) {
   const portal = portals[destination];
   const diamond = destination === 'salomon';
-  const color = diamond ? ink.gold : mint;
-  const sides = diamond ? 4 : 12;
+  const hex = destination === 'pingouin';
+  const color = hex ? 'deepskyblue' : diamond ? ink.gold : mint;
+  const sides = hex ? 6 : diamond ? 4 : 12;
   return (
-    <group position={[portal.x, 0, portal.z]} rotation-y={diamond ? -0.45 : 0.45} scale={0.8}>
+    <group
+      position={[portal.x, 0, portal.z]}
+      rotation-y={hex ? 0 : diamond ? -0.45 : 0.45}
+      scale={0.8}
+    >
       <mesh position-y={0.025} rotation-x={-Math.PI / 2}>
         <ringGeometry args={[0.95, 1.02, 32]} />
         <meshBasicMaterial color={color} />

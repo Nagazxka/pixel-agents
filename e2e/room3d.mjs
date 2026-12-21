@@ -110,14 +110,14 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction((f) => window.roomProbe().frame > f + 1, (await state()).frame);
-    const gates = page.locator('.portal, .salomon-route');
-    assert.equal(await gates.count(), 2);
+    const gates = page.locator('.portal, .salomon-route, .pingouin-route');
+    assert.equal(await gates.count(), 3);
     assert.ok(
       await gates.evaluateAll((buttons) => {
-        const [a, b] = buttons.map((button) => button.getBoundingClientRect());
+        const bounds = buttons.map((button) => button.getBoundingClientRect());
         return (
           buttons.every((button) => button.disabled) &&
-          [a, b].every(
+          bounds.every(
             (r) =>
               r.width > 0 &&
               r.height > 0 &&
@@ -126,7 +126,16 @@ try {
               r.top >= 0 &&
               r.bottom <= innerHeight,
           ) &&
-          (a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)
+          bounds.every((a) =>
+            bounds.every(
+              (b) =>
+                a === b ||
+                a.right <= b.left ||
+                b.right <= a.left ||
+                a.bottom <= b.top ||
+                b.bottom <= a.top,
+            ),
+          )
         );
       }),
     );
@@ -431,6 +440,7 @@ try {
     await timingViewport({ width, height });
     assert.ok(await portal.isDisabled());
     assert.ok(await destination.isEnabled());
+    assert.ok(await page.locator('.pingouin-route').isDisabled());
     await capture(`portal-${width}`);
     const zoom = (await state()).zoom;
     await destination.click();
@@ -461,6 +471,56 @@ try {
     await page.evaluate(() => window.locks),
     Array.from({ length: 16 }, () => [true, false]).flat(),
   );
+  await timingViewport(desktop);
+  const workshopGate = page.locator('.pingouin-route');
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.roomProbe().x < 0.1);
+  await page.keyboard.up('a');
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.roomProbe().z < 1.65);
+  await page.keyboard.up('w');
+  await settle();
+  const center = await state();
+  for (const [width, height] of [
+    [1440, 900],
+    [1366, 768],
+    [2560, 1440],
+    [390, 844],
+  ]) {
+    await timingViewport({ width, height });
+    const zoom = (await state()).zoom;
+    assert.ok(await workshopGate.isEnabled());
+    assert.ok(await destination.isDisabled());
+    assert.ok(await portal.isDisabled());
+    await capture(`pingouin-portal-${width}`);
+    await workshopGate.evaluate((button) => {
+      button.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' }));
+    });
+    await page.locator('main[data-zone="pingouin"]:not([inert])').waitFor();
+    await settle();
+    assert.equal((await state()).z, -1);
+    assert.equal(await replay.count(), 0);
+    await page.locator('.workshop').filter({ hasText: 'Flux partiel' }).click();
+    await dialog.getByText(/activité non confirmée/).waitFor();
+    await page.keyboard.press('e');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await portal.click();
+    await page.locator('main[data-zone="belvedere"]:not([inert])').waitFor();
+    await settle();
+    const back = await state();
+    for (const key of poseKeys) assert.equal(back[key], center[key], key);
+    assert.equal(back.zoom, zoom);
+    assert.deepEqual(await transfers(), ['false']);
+    await capture(`pingouin-return-${width}`);
+  }
+  assert.deepEqual(
+    await page.evaluate(() => window.locks.slice(32)),
+    Array.from({ length: 8 }, () => [true, false]).flat(),
+  );
+  console.log('PASS Pingouin: 4 exact returns, exclusive gates, one controller, no replay');
   await timingViewport(desktop);
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
   await page.keyboard.press('e');
@@ -579,6 +639,105 @@ try {
   console.log(
     'PASS Salomon: 4 exact returns, single controller, QA decision, technical, hostile, empty, stale',
   );
+  // Local QA fixture only. Duplicate card identities, distinct proof and hostile text.
+  const tech = {
+    ...agent,
+    assignee: 'sourcing',
+    running_proven: true,
+    cards: [
+      decision,
+      {
+        ...decision,
+        title: 'QA · Indexation',
+        status: 'running',
+        heartbeat_state: 'live',
+        block: null,
+      },
+      { ...decision, title: 'QA · Contrôle', status: 'review', block: null },
+      { ...decision, title: 'QA · File', status: 'ready', block: null },
+    ],
+  };
+  fixture.delay = 0;
+  fixture.boards[0].agents = [tech];
+  await hd.setViewportSize({ width: 1440, height: 900 });
+  await hd.reload();
+  await hd.locator('canvas[data-player-ready]').waitFor();
+  await hd.keyboard.down('w');
+  await hd.locator('.pingouin-route:enabled').waitFor();
+  await hd.keyboard.up('w');
+  await hd.keyboard.press('e');
+  const workshop = hd.getByRole('dialog', { name: 'Pingouin · Atelier technique' });
+  const summary = hd.locator('.workshop');
+  await summary
+    .filter({ hasText: 'Actifs : 1 · En revue : 1 · Bloqués : 1 · Non confirmés : 1' })
+    .waitFor();
+  for (const [width, height] of [
+    [1440, 900],
+    [1366, 768],
+    [2560, 1440],
+    [390, 844],
+  ]) {
+    await hd.setViewportSize({ width, height });
+    await hd.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    assert.ok(
+      await hd.evaluate(() => {
+        const nav = document.querySelector('nav').getBoundingClientRect();
+        const header = document.querySelector('header').getBoundingClientRect();
+        return nav.left >= header.right + 4 || nav.top >= header.bottom + 4;
+      }),
+    );
+    if (process.argv[2])
+      await hd.screenshot({
+        path: `${process.argv[2]}/pingouin-zone-${width}.png`,
+        scale: 'css',
+        style: 'nav small::before { content: "QA · Simulation / "; }',
+      });
+    await summary.click();
+    await workshop.waitFor();
+    assert.equal(await workshop.locator('article').count(), 4);
+    const text = await workshop.innerText();
+    for (const word of [
+      'QA · Simulation',
+      'Actif prouvé',
+      'En revue',
+      'Bloqué',
+      'Non confirmé',
+      'ready',
+      'Flux :',
+      decision.title,
+      decision.block.kind,
+      decision.block.reason,
+    ])
+      assert.ok(text.includes(word), word);
+    assert.equal(await workshop.locator('img,script,.decision,a').count(), 0);
+    assert.ok(await workshop.locator('.detail').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (process.argv[2])
+      await hd.screenshot({ path: `${process.argv[2]}/pingouin-panel-${width}.png`, scale: 'css' });
+    await hd.keyboard.press('Escape');
+    await workshop.waitFor({ state: 'hidden' });
+  }
+  await summary.click();
+  const originals = tech.cards;
+  tech.cards = [];
+  await workshop.getByText(/Aucune carte Pingouin/).waitFor();
+  assert.equal(await workshop.locator('article').count(), 0);
+  fixture.boards[0].agents = [];
+  await workshop.getByText(/Pingouin absent/).waitFor();
+  fixture.boards[0].agents = [tech];
+  tech.cards = originals;
+  fixture.delay = 60;
+  await workshop.getByText(/Flux périmé/).waitFor();
+  assert.equal(
+    await workshop.locator('article strong').filter({ hasText: 'Non confirmé' }).count(),
+    4,
+  );
+  assert.doesNotMatch(await summary.innerText(), /Actifs/);
+  console.log('PASS Pingouin QA: four states, duplicate IDs, hostile, empty, absent, expired');
   await hd.setViewportSize({ width: 390, height: 844 });
   await hd.goto(base + entry + '?qa');
   await hd.waitForFunction(() => window.roomProbe?.()?.frame > 2);

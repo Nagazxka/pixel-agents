@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef } from 'react';
 
 import { type HermesCard, instanceId } from '../../hermes/model';
 import { type Profile, type RoomData, signals } from '../state/agentProjection';
+import { zones } from '../state/navigation';
+import { channelLabels, type WorkshopView } from '../state/pingouin';
 import type { ArbitrationView } from '../state/salomon';
 
 const categories = {
@@ -25,6 +27,35 @@ export function Arbitrations({ view }: { view: ArbitrationView }) {
           </small>
           <div>{card.title}</div>
           {card.block?.reason && <p>{card.block.reason}</p>}
+        </article>
+      ))}
+    </>
+  );
+}
+
+function Chantiers({ view }: { view: WorkshopView }) {
+  return (
+    <>
+      <h2 id="panel-title">{zones.pingouin.name}</h2>
+      <strong role="status">{view.summary}</strong>
+      {view.rows.map(({ key, kind, instance, board, card }) => (
+        <article key={key}>
+          <strong style={{ color: signals[kind === 'unknown' ? 'unconfirmed' : kind][1] }}>
+            {channelLabels[kind]}
+          </strong>
+          <small>
+            {instance} / {board} · #{card.id} · {view.complete ? 'Flux' : 'Non actualisé'} :{' '}
+            {view.age} s
+          </small>
+          <div>{card.title}</div>
+          <small>
+            Statut reçu : {card.status} · Signal : {card.heartbeat_state}
+          </small>
+          {card.block && (
+            <p>
+              {card.block.kind} · {card.block.reason}
+            </p>
+          )}
         </article>
       ))}
     </>
@@ -104,6 +135,7 @@ export function KanbanOverlay({ data }: { data: RoomData | null }) {
   );
 }
 export function RoomPanel({
+  workshop,
   arbitration,
   panel,
   close,
@@ -112,6 +144,7 @@ export function RoomPanel({
 }: {
   panel: string;
   arbitration?: ArbitrationView;
+  workshop?: WorkshopView;
   close: () => void;
   data: RoomData | null;
   notice: string;
@@ -138,7 +171,9 @@ export function RoomPanel({
         <button onClick={close}>Fermer</button>
       </div>
       <div className="detail" tabIndex={0}>
-        {panel === 'salomon' && arbitration ? (
+        {panel === 'pingouin' && workshop ? (
+          <Chantiers view={workshop} />
+        ) : panel === 'salomon' && arbitration ? (
           <Arbitrations view={arbitration} />
         ) : panel === 'kanban' ? (
           <KanbanOverlay data={data} />

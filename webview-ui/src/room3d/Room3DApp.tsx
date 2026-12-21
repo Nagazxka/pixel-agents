@@ -15,6 +15,7 @@ import {
   type Zone,
   zones,
 } from './state/navigation';
+import { pingouin } from './state/pingouin';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
 import { salomon } from './state/salomon';
@@ -91,11 +92,16 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const data = feed ? project(feed, now, snapshot.status === 'network') : null;
   const agents = data?.agents ?? [];
   const arbitration = visit.zone === 'salomon' ? salomon(data) : undefined;
+  const workshop = visit.zone === 'pingouin' ? pingouin(data) : undefined;
   const effectFeed = useMemo(
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
   );
-  const fx = useEffects(data?.expired ? null : effectFeed, now, pauseEffects(trip, panel !== null));
+  const fx = useEffects(
+    data?.expired ? null : effectFeed,
+    now,
+    !!workshop || pauseEffects(trip, panel !== null),
+  );
   const tunnel = trip?.tunnel && !fx.reduced;
   function cross(destination?: Zone) {
     if (trip || document.querySelector('nav details[open]')) return;
@@ -152,6 +158,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
         >
           <PlayerController gate={gate} rig={rig} zone={visit.zone} onNear={setNear} />
           <AgentRoomScene
+            workshop={workshop}
             decisions={arbitration?.count ?? 0}
             agents={agents}
             zone={visit.zone}
@@ -177,7 +184,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
                   </button>
                 ),
             )}
-          {!arbitration && (
+          {!arbitration && !workshop && (
             <button className="tag board" onClick={() => open('kanban')}>
               Kanban
             </button>
@@ -190,6 +197,22 @@ function Room({ onLoss }: { onLoss: () => void }) {
           <button className="arbitrations" aria-haspopup="dialog" onClick={() => open('salomon')}>
             <strong aria-live="polite">{arbitration.summary}</strong>
             <small>Consulter les cartes →</small>
+          </button>
+        )}
+        {workshop && (
+          <button className="workshop" aria-haspopup="dialog" onClick={() => open('pingouin')}>
+            <strong aria-live="polite">{workshop.summary}</strong>
+            <small>Consulter les chantiers →</small>
+          </button>
+        )}
+        {!outside && (
+          <button
+            className="pingouin-route"
+            disabled={near !== 'pingouin' || !!trip}
+            aria-keyshortcuts={near === 'pingouin' ? 'E' : undefined}
+            onClick={() => cross('pingouin')}
+          >
+            {near === 'pingouin' ? 'E · ' : 'Hexagone bleu · '}Pingouin
           </button>
         )}
         {!outside && (
@@ -215,8 +238,12 @@ function Room({ onLoss }: { onLoss: () => void }) {
         </button>
         <nav>
           <small role="status">{source}</small>
-          <button onClick={() => open('kanban')}>Kanban</button>
-          {agents.length > 0 && (
+          {workshop ? (
+            <button onClick={() => open('pingouin')}>Chantiers</button>
+          ) : (
+            <button onClick={() => open('kanban')}>Kanban</button>
+          )}
+          {!workshop && agents.length > 0 && (
             <details>
               <summary>Équipe · {agents.length}</summary>
               <div className="roster">
@@ -267,6 +294,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
         {data?.expired && <div className="expired">Données périmées · {data.age} s</div>}
         {panel && (
           <RoomPanel
+            workshop={workshop}
             arbitration={arbitration}
             panel={panel}
             data={data}

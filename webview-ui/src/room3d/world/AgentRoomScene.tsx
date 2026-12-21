@@ -4,7 +4,9 @@ import { ink } from '../palette';
 import { EDGE } from '../player/motion';
 import { type Profile, seats, signals } from '../state/agentProjection';
 import type { Zone } from '../state/navigation';
+import type { WorkshopView } from '../state/pingouin';
 import { AgentStation, KanbanBoard } from './AgentStation';
+import { Pingouin } from './Pingouin';
 import { Portal } from './Portal';
 import { RoomShell } from './RoomShell';
 import { Salomon } from './Salomon';
@@ -59,6 +61,7 @@ function Observatory({ agents }: { agents: Profile[] }) {
 }
 
 export function AgentRoomScene({
+  workshop,
   decisions,
   agents,
   receiver,
@@ -67,6 +70,7 @@ export function AgentRoomScene({
 }: {
   agents: Profile[];
   decisions: number;
+  workshop?: WorkshopView;
   receiver?: { seat: (typeof seats)[number]; side: number; key: string };
   open: (key: string) => void;
   zone: Zone;
@@ -75,8 +79,10 @@ export function AgentRoomScene({
     <>
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
-      {zone !== 'salomon' && <KanbanBoard open={open} />}
-      {zone === 'salomon' ? (
+      {zone !== 'salomon' && !workshop && <KanbanBoard open={open} />}
+      {workshop ? (
+        <Pingouin counts={workshop.counts} open={open} />
+      ) : zone === 'salomon' ? (
         <Salomon pending={decisions > 0} open={open} />
       ) : zone === 'observatoire' ? (
         <Observatory agents={agents} />
@@ -93,6 +99,7 @@ export function AgentRoomScene({
           <fog attach="fog" args={[ink.haze, 13, 45]} />
           <Portal destination="observatoire" />
           <Portal destination="salomon" />
+          <Portal destination="pingouin" />
           {seats.map((seat, index) => (
             <AgentStation
               key={index}
