@@ -110,19 +110,34 @@ function browserMockAssetsPlugin(): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => ({
-  plugins: [tailwindcss(), react(), browserMockAssetsPlugin()],
-  server: {
-    // Dev-only: allow reaching `vite --host` from another device on a
-    // Tailscale network (Vite rejects non-localhost Host headers by default).
-    allowedHosts: ['.ts.net'],
-  },
-  build: {
-    outDir: mode === 'hub-room' ? '../dist/hub-room' : '../dist/webview',
-    emptyOutDir: true,
-    ...(mode === 'hub-room'
-      ? { rollupOptions: { input: path.resolve(__dirname, 'hermes-room.html') } }
-      : {}),
-  },
-  base: './',
-}));
+const room3d = () =>
+  defineConfig({
+    plugins: [react()],
+    base: './',
+    publicDir: false,
+    build: {
+      outDir: '../dist/hub-room-3d',
+      emptyOutDir: true,
+      rollupOptions: { input: path.resolve(__dirname, 'hermes-room-3d.html') },
+    },
+  });
+
+const office = (mode: string) =>
+  defineConfig({
+    plugins: [tailwindcss(), react(), browserMockAssetsPlugin()],
+    server: {
+      // Dev-only: allow reaching `vite --host` from another device on a
+      // Tailscale network (Vite rejects non-localhost Host headers by default).
+      allowedHosts: ['.ts.net'],
+    },
+    build: {
+      outDir: mode === 'hub-room' ? '../dist/hub-room' : '../dist/webview',
+      emptyOutDir: true,
+      ...(mode === 'hub-room'
+        ? { rollupOptions: { input: path.resolve(__dirname, 'hermes-room.html') } }
+        : {}),
+    },
+    base: './',
+  });
+
+export default defineConfig(({ mode }) => (mode === 'hub-room-3d' ? room3d() : office(mode)));

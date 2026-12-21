@@ -1,0 +1,146 @@
+import { RoundedBox } from '@react-three/drei';
+import { useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useRef, useState } from 'react';
+import type { Group } from 'three';
+
+import { ink } from '../palette';
+import { move } from './motion';
+import { type Rig, ThirdPersonCamera } from './ThirdPersonCamera';
+
+const DRAG_SPEED = 0.005;
+const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+const STRIDE = 3.4;
+function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  let drag: PointerEvent | null = null;
+  function reset() {
+    keys.clear();
+    drag = null;
+  }
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || !WALK_KEYS.includes(e.code)) return;
+      if (e.target !== document.body && e.target !== canvas) return;
+      keys.add(e.code);
+    },
+    options,
+  );
+  window.addEventListener('keyup', (e) => keys.delete(e.code), options);
+  window.addEventListener('blur', reset, options);
+  document.addEventListener('visibilitychange', reset, options);
+  document.addEventListener('focusin', reset, options);
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      canvas.setPointerCapture(e.pointerId);
+      drag = e;
+    },
+    options,
+  );
+  canvas.addEventListener(
+    'pointermove',
+    (e) => {
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      rig.yaw += (e.clientX - drag.clientX) * DRAG_SPEED;
+      rig.pitch = Math.min(
+        0.9,
+        Math.max(0.25, rig.pitch + (e.clientY - drag.clientY) * DRAG_SPEED),
+      );
+      drag = e;
+    },
+    options,
+  );
+  canvas.addEventListener(
+    'lostpointercapture',
+    () => {
+      drag = null;
+    },
+    options,
+  );
+  return () => {
+    controller.abort();
+    reset();
+  };
+}
+
+export function PlayerController() {
+  const canvas = useThree((s) => s.gl.domElement);
+  const [rig] = useState<Rig>(() => ({ x: 0, z: 4, yaw: 0, pitch: 0.32, frame: 0 }));
+  const [keys] = useState(() => new Set<string>());
+  useEffect(() => controls(canvas, rig, keys), [canvas, keys, rig]);
+  const body = useRef<Group>(null);
+  const phase = useRef(0);
+  useFrame((_, dt) => {
+    const next = move(rig, keys, rig.yaw, dt);
+    const dx = next.x - rig.x,
+      dz = next.z - rig.z;
+    const model = body.current!;
+    const distance = Math.hypot(dx, dz);
+    if (distance) {
+      model.rotation.y = Math.atan2(-dx, -dz);
+      phase.current += distance * STRIDE;
+    }
+    const swing = distance ? Math.sin(phase.current) : 0;
+    model.position.set(next.x, Math.abs(swing) * 0.065, next.z);
+    for (const limb of model.children)
+      if (limb.userData.swing) limb.rotation.x = swing * limb.userData.swing;
+    Object.assign(rig, next);
+  }, -1);
+  return (
+    <>
+      <ThirdPersonCamera rig={rig} />
+      <group ref={body}>
+        <mesh rotation-x={-Math.PI / 2} position-y={0.018}>
+          <circleGeometry args={[0.48, 24]} />
+          <meshBasicMaterial transparent opacity={0.36} color={ink.shadow} />
+        </mesh>
+        <RoundedBox args={[0.67, 0.68, 0.48]} radius={0.14} position-y={0.84}>
+          <meshStandardMaterial color={ink.suit} />
+        </RoundedBox>
+        <RoundedBox args={[0.87, 0.77, 0.76]} radius={0.26} position-y={1.51}>
+          <meshStandardMaterial color={ink.shell} />
+        </RoundedBox>
+        <RoundedBox args={[0.81, 0.46, 0.49]} radius={0.18} position={[0, 1.53, -0.2]}>
+          <meshStandardMaterial color={ink.visor} />
+        </RoundedBox>
+        <RoundedBox args={[0.52, 0.55, 0.26]} radius={0.08} position={[0, 0.86, 0.31]}>
+          <meshStandardMaterial color={ink.pack} />
+        </RoundedBox>
+        <mesh position={[0, 0.95, 0.45]}>
+          <boxGeometry args={[0.28, 0.055, 0.02]} />
+          <meshBasicMaterial color={ink.light} />
+        </mesh>
+        {[-1, 1].map((s) => (
+          <mesh key={s} position={[s * 0.456, 1.48, 0]} rotation-z={Math.PI / 2}>
+            <cylinderGeometry args={[0.15, 0.15, 0.12, 12]} />
+            <meshStandardMaterial color={ink.headset} />
+          </mesh>
+        ))}
+        {[-1, 1].map((s) => (
+          <group key={s} position={[s * 0.18, 0.6, 0]} userData={{ swing: s * 0.54 }}>
+            <RoundedBox args={[0.28, 0.55, 0.32]} radius={0.07} position-y={-0.26}>
+              <meshStandardMaterial color={ink.navy} />
+            </RoundedBox>
+            <RoundedBox args={[0.31, 0.2, 0.45]} radius={0.06} position={[0, -0.49, -0.04]}>
+              <meshStandardMaterial color={ink.sole} />
+            </RoundedBox>
+          </group>
+        ))}
+        {[-1, 1].map((s) => (
+          <group key={s} position={[s * 0.416, 1.06, 0]} userData={{ swing: -s * 0.49 }}>
+            <RoundedBox args={[0.21, 0.52, 0.3]} radius={0.1} position-y={-0.17}>
+              <meshStandardMaterial color={ink.sleeve} />
+            </RoundedBox>
+            <mesh position-y={-0.43}>
+              <icosahedronGeometry args={[0.146, 1]} />
+              <meshStandardMaterial color={ink.navy} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+    </>
+  );
+}
