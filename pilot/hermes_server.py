@@ -293,6 +293,12 @@ def _team_block(
     cards: dict[str, dict[str, str]],
     dynamic: bool,
 ) -> dict[str, str] | None:
+    block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"})
+    if dynamic and status == "blocked" and block["kind"] == "needs_input":
+        if _explicit_evan(block["reason"]):
+            return {"kind": "evan", "reason": block["reason"]}
+        if _explicit_evan(title):
+            return {"kind": "evan", "reason": title}
     override = _team_override(task_id, title, status, cards)
     if override is not None:
         return {"kind": override["kind"], "reason": override["reason"]}
@@ -300,12 +306,7 @@ def _team_block(
         return {"kind": "evan", "reason": title} if _explicit_evan(title) else None
     if status != "blocked":
         return None
-    block = blocks.get(task_id, {"kind": "unspecified", "reason": "Unspecified"})
     if dynamic and block["kind"] == "needs_input":
-        if _explicit_evan(block["reason"]):
-            return {"kind": "evan", "reason": block["reason"]}
-        if _explicit_evan(title):
-            return {"kind": "evan", "reason": title}
         return {"kind": "needs_input", "reason": "Blocage en cours"}
     if dynamic:
         return {"kind": "incident", "reason": "Incident en cours"}

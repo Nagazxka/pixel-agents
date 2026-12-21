@@ -738,7 +738,8 @@ class DiscoveryFeedTests(unittest.TestCase):
                     ("ready-plain", "Simple file", None, "ready", None, None),
                     ("title-gate", "K3 — Gate Evan : choisir ou combiner les wireframes", None, "blocked", None, None),
                     ("reason-gate", "Choix de version", "seo", "blocked", None, None),
-                    ("incident", "Build failed", "default", "blocked", None, None),
+                    ("incident", "GATE EVAN : build failed", "default", "blocked", None, None),
+                    ("generic-need", "Choix interne", "default", "blocked", None, None),
                     ("unknown", "Unknown profile", "stranger", "running", 999, None),
                 ],
             )
@@ -747,7 +748,9 @@ class DiscoveryFeedTests(unittest.TestCase):
                 [
                     (31, "title-gate", "blocked", json.dumps({"kind": "needs_input", "reason": "Choix requis"}), 998),
                     (32, "reason-gate", "blocked", json.dumps({"kind": "needs_input", "reason": "Evan : choisir V2"}), 998),
-                    (33, "incident", "blocked", json.dumps({"kind": "technical", "reason": "/private/error.log"}), 998),
+                    (33, "incident", "blocked", json.dumps({"kind": "technical", "reason": "Evan : inspect /private/error.log"}), 998),
+                    (34, "task-blocked", "blocked", json.dumps({"kind": "needs_input", "reason": "Evan : choisir A ou B ?"}), 999),
+                    (35, "generic-need", "blocked", json.dumps({"kind": "needs_input", "reason": "Choisir la stratégie secrète"}), 999),
                 ],
             )
             db.commit()
@@ -763,14 +766,21 @@ class DiscoveryFeedTests(unittest.TestCase):
                                     "kind": "followup",
                                     "reason": "Ancienne gate Stralia à confirmer",
                                     "title": "Needs a decision",
-                                }
+                                },
+                                "title-gate": {
+                                    "status": "blocked",
+                                    "kind": "followup",
+                                    "reason": "Ancienne relance de maquette",
+                                    "title": "K3 — Gate Evan : choisir ou combiner les wireframes",
+                                },
                             }
                         }
                     },
                 )
             )
 
-            board = DiscoveryFeed(config, cache_seconds=0).build(now=1000)["boards"][0]
+            feed = DiscoveryFeed(config, cache_seconds=0)
+            board = feed.build(now=1000)["boards"][0]
             cards = {card["id"]: card for agent in board["agents"] for card in agent["cards"]}
 
             self.assertEqual(cards["ready-gate"]["status"], "blocked")
@@ -779,10 +789,23 @@ class DiscoveryFeedTests(unittest.TestCase):
             self.assertEqual(cards["title-gate"]["block"], {"kind": "evan", "reason": "K3 — Gate Evan : choisir ou combiner les wireframes"})
             self.assertEqual(cards["reason-gate"]["block"], {"kind": "evan", "reason": "Evan : choisir V2"})
             self.assertEqual(cards["incident"]["block"], {"kind": "incident", "reason": "Incident en cours"})
-            self.assertEqual(cards["task-blocked"]["block"], {"kind": "followup", "reason": "Ancienne gate Stralia à confirmer"})
+            self.assertEqual(cards["generic-need"]["block"], {"kind": "needs_input", "reason": "Blocage en cours"})
+            self.assertEqual(cards["task-blocked"]["block"], {"kind": "evan", "reason": "Evan : choisir A ou B ?"})
             self.assertNotIn("unknown", cards)
             self.assertNotIn("error.log", json.dumps(board))
+            self.assertNotIn("stratégie secrète", json.dumps(board))
             self.assertEqual(board["message"], "Some cards are unavailable because their assignee is not configured")
+
+            db = sqlite3.connect(board_dir / "kanban.db")
+            db.execute("UPDATE tasks SET status = 'done' WHERE id = 'task-blocked'")
+            db.commit()
+            db.close()
+            resolved = {
+                card["id"]
+                for agent in feed.build(now=1000)["boards"][0]["agents"]
+                for card in agent["cards"]
+            }
+            self.assertNotIn("task-blocked", resolved)
 
     def test_explicit_gate_variants(self) -> None:
         from pilot.hermes_server import _explicit_evan
