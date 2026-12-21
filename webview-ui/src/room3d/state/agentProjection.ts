@@ -17,7 +17,7 @@ export const signals = {
   unconfirmed: ['Non confirmé', 'lightskyblue'],
   idle: ['Au repos', 'silver'],
 } as const;
-const MAX_AGE_SECONDS = 30;
+export const MAX_AGE_SECONDS = 30;
 export function project(feed: HermesFeed, now: number, offline = false) {
   const age = Math.floor(now - feed.generated_at);
   const expired = offline || age > MAX_AGE_SECONDS || age < -MAX_AGE_SECONDS;

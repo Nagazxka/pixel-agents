@@ -1,6 +1,16 @@
 import type { HermesAgent, HermesCard, HermesFeed } from '../../hermes/model';
 
-export function qaFeed(generated_at: number): HermesFeed {
+const TRANSFER_ID = 'QA-07';
+
+// Only the scripted handoff participates in QA playback; the display also demos stale data.
+export function qaTransferFeed(generatedAt: number, transferred: boolean) {
+  const feed = qaFeed(generatedAt, transferred);
+  for (const agent of feed.boards[0].agents)
+    agent.cards = agent.cards.filter((card) => card.id === TRANSFER_ID);
+  return feed;
+}
+
+export function qaFeed(generated_at: number, transferred = false): HermesFeed {
   const names = ['Nova', 'Lune', 'Atlas', 'Sora', 'Echo', 'Nox', 'Vega'];
   const work = ['blocked', 'review', 'live', 'stale', 'unproven', 'idle', 'idle'];
   const titles = [
@@ -47,6 +57,13 @@ export function qaFeed(generated_at: number): HermesFeed {
         state === 'blocked' || state === 'review' ? state : running ? 'running' : 'running-stale',
       cards,
     };
+  });
+  agents[transferred ? 1 : 0].cards.push({
+    id: TRANSFER_ID,
+    title: 'QA · Passage du relais',
+    status: 'review',
+    heartbeat_state: 'not-applicable',
+    block: null,
   });
   return {
     generated_at,

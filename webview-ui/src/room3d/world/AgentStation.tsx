@@ -1,9 +1,11 @@
 import { useFrame } from '@react-three/fiber';
-import { type RefObject, useState } from 'react';
-import { Vector3 } from 'three';
+import { type RefObject, useRef, useState } from 'react';
+import { type Mesh, Vector3 } from 'three';
 
 import { ink } from '../palette';
 import { type Profile, seats, signals } from '../state/agentProjection';
+import { EFFECT_MS } from '../state/eventDiff';
+import { lift } from './volley';
 
 const boardZ = -7.35;
 // One DOM tree for keyboard, focus and modal inertness. Only move labels each frame.
@@ -28,7 +30,30 @@ export function StationLabels({ layer }: { layer: RefObject<HTMLDivElement | nul
   });
   return null;
 }
-function AgentAvatar({ color }: { color: string }) {
+type Strike = { key: string; side: number };
+function VolleyHand({ side, color }: { side: number; color: string }) {
+  const hand = useRef<Mesh>(null);
+  const start = useRef<number | null>(null);
+  useFrame(() => {
+    if (!hand.current) return;
+    const now = performance.now();
+    start.current ??= now;
+    const reach = lift((now - start.current) / EFFECT_MS);
+    hand.current.position.set(
+      side * (0.46 + 0.32 * Math.sin(reach * Math.PI)),
+      0.5 + 1.5 * reach,
+      0.1 + 0.76 * reach,
+    );
+    hand.current.scale.setScalar(1 + reach);
+  });
+  return (
+    <mesh ref={hand}>
+      <icosahedronGeometry args={[0.16, 0]} />
+      <meshStandardMaterial color={color} emissive={ink.pack} />
+    </mesh>
+  );
+}
+function AgentAvatar({ color, strike }: { color: string; strike?: Strike }) {
   return (
     <group position-y={0.25}>
       <mesh position-y={0.43}>
@@ -49,10 +74,14 @@ function AgentAvatar({ color }: { color: string }) {
             <boxGeometry args={[0.08, 0.14, 0.04]} />
             <meshBasicMaterial color={color} />
           </mesh>
-          <mesh position={[s * 0.46, 0.5, 0.1]}>
-            <icosahedronGeometry args={[0.16, 0]} />
-            <meshStandardMaterial color={color} />
-          </mesh>
+          {strike?.side === s ? (
+            <VolleyHand key={strike.key} side={s} color={color} />
+          ) : (
+            <mesh position={[s * 0.46, 0.5, 0.1]}>
+              <icosahedronGeometry args={[0.16, 0]} />
+              <meshStandardMaterial color={color} />
+            </mesh>
+          )}
         </group>
       ))}
     </group>
@@ -62,10 +91,12 @@ function AgentAvatar({ color }: { color: string }) {
 export function AgentStation({
   index,
   agent,
+  strike,
   open,
 }: {
   index: number;
   agent?: Profile;
+  strike?: Strike;
   open: (key: string) => void;
 }) {
   const { x, z } = seats[index];
@@ -89,7 +120,7 @@ export function AgentStation({
         <cylinderGeometry args={[0.61, 0.64, 0.04, 12]} />
         <meshBasicMaterial color={agent ? color : ink.tile} />
       </mesh>
-      {agent && <AgentAvatar color={color} />}
+      {agent && <AgentAvatar color={color} strike={strike} />}
     </group>
   );
 }

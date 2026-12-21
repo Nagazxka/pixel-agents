@@ -23,10 +23,12 @@ const sky = `
 
 export function AgentRoomScene({
   agents,
+  receiver,
   open,
   gate,
 }: {
   agents: Profile[];
+  receiver?: { seat: (typeof seats)[number]; side: number; key: string };
   open: (key: string) => void;
   gate: InputGate;
 }) {
@@ -44,8 +46,14 @@ export function AgentRoomScene({
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
       <PlayerController gate={gate} />
-      {seats.map((_, index) => (
-        <AgentStation key={index} index={index} agent={agents[index]} open={open} />
+      {seats.map((seat, index) => (
+        <AgentStation
+          key={index}
+          index={index}
+          agent={agents[index]}
+          open={open}
+          strike={receiver?.seat === seat ? receiver : undefined}
+        />
       ))}
       <KanbanBoard open={open} />
       <RoomShell />

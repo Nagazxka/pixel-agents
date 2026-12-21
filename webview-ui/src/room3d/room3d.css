@@ -269,3 +269,63 @@ button {
   font: inherit;
   cursor: pointer;
 }
+.effects,
+.transmission {
+  position: absolute;
+  left: 24px;
+  top: 80px;
+  display: flex;
+  gap: 6px;
+}
+.effects button,
+.transmission {
+  background: #151731f5;
+  color: #fff9e7;
+  border: 1px solid #fff4;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.effects button:disabled {
+  cursor: default;
+}
+.transmission {
+  top: auto;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: block;
+  pointer-events: none;
+  border: 1px solid aquamarine;
+  box-shadow: 0 6px 26px #19183566;
+  text-align: center;
+  border-radius: 14px;
+  width: max-content;
+  max-width: 82vw;
+  padding: 12px 24px;
+}
+.transmission small,
+.transmission strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.transmission small {
+  color: aquamarine;
+}
+.transmission strong {
+  font-size: 20px;
+}
+@media (max-width: 900px) {
+  .effects {
+    top: 110px;
+    left: 10px;
+  }
+  .effects button {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .expired {
+    top: 154px;
+  }
+}
