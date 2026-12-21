@@ -102,6 +102,36 @@ try {
   assert.deepEqual(await transfers(), []);
   assert.ok(await toggle.isDisabled());
   await capture('reduced');
+  for (const [width, height] of [
+    [390, 844],
+    [1366, 768],
+    [2560, 1440],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction((f) => window.roomProbe().frame > f + 1, (await state()).frame);
+    const gates = page.locator('.portal, .salomon-route');
+    assert.equal(await gates.count(), 2);
+    assert.ok(
+      await gates.evaluateAll((buttons) => {
+        const [a, b] = buttons.map((button) => button.getBoundingClientRect());
+        return (
+          buttons.every((button) => button.disabled) &&
+          [a, b].every(
+            (r) =>
+              r.width > 0 &&
+              r.height > 0 &&
+              r.left >= 0 &&
+              r.right <= innerWidth &&
+              r.top >= 0 &&
+              r.bottom <= innerHeight,
+          ) &&
+          (a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)
+        );
+      }),
+    );
+    await capture(`gates-${width}`);
+  }
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.keyboard.down('w');
   await page.waitForFunction(() => window.roomProbe().z < 3.7);
@@ -156,6 +186,7 @@ try {
   for (const [width, height] of [
     [2560, 1440],
     [1366, 768],
+    [390, 844],
     [800, 500],
   ]) {
     await page.setViewportSize({ width, height });
@@ -211,10 +242,12 @@ try {
   await page.waitForFunction(() => window.roomProbe?.()?.frame > 2);
   await replay.waitFor();
   const portal = page.locator('.portal');
+  const destination = page.locator('.salomon-route');
   const crossing = page.locator('.crossing');
   const canvas = await page.locator('canvas').elementHandle();
   await page.keyboard.press('e');
   assert.ok(await portal.isDisabled());
+  assert.ok(await destination.isDisabled());
   await page.keyboard.down('a');
   await page.waitForFunction(() => window.roomProbe().x < -2.05);
   await page.keyboard.up('a');
@@ -230,6 +263,8 @@ try {
   }
   await settle();
   const saved = await state();
+  assert.ok(await portal.isEnabled());
+  assert.ok(await destination.isDisabled());
   assert.ok(saved.yaw !== 0 && saved.pitch !== 0.32);
   await capture('portal');
   await page.evaluate(() => {
@@ -299,6 +334,7 @@ try {
     await settle();
     if (duration) await page.keyboard.up('w');
     assert.equal(await page.locator('main').getAttribute('data-zone'), 'observatoire');
+    assert.equal(await destination.count(), 0);
     assert.equal(await page.locator('.tag').count(), 1);
     const arrived = await state();
     assert.deepEqual([arrived.x, arrived.z, arrived.yaw, arrived.pitch], [0, 0, 0, 0.38]);
@@ -329,6 +365,10 @@ try {
       await capture('return');
     }
   }
+  // Confirm the media change at the timing viewport before resizing and forcing GC.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: no-preference)').matches);
+  await page.getByText('Effets · Oui').waitFor();
   await timingViewport(desktop);
   const durations = await page.evaluate(() => window.durations);
   console.log('portal', { saved, durations, beforeHeap, afterHeap: await heap() });
@@ -350,8 +390,78 @@ try {
     // Live DOM commits include SwiftShader stalls. Keep the existing wall watchdog.
     else assert.ok(ms >= (i < 4 ? 1200 : 240) && ms < wallLimit, `trip ${i}: ${ms} ms`);
   });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.getByText('Effets · Oui').waitFor();
+  assert.ok(await toggle.isEnabled());
+  assert.equal(await destination.count(), 1);
+  await timingViewport({ width: 390, height: 844 });
+  assert.ok(await portal.isEnabled());
+  assert.ok(await destination.isDisabled());
+  await capture('observatoire-390');
+  const mobileZoom = (await state()).zoom;
+  await portal.click();
+  await page.locator('main[data-zone="observatoire"]:not([inert])').waitFor();
+  await settle();
+  assert.equal(await destination.count(), 0);
+  await portal.click();
+  await page.locator('main[data-zone="belvedere"]:not([inert])').waitFor();
+  await settle();
+  const restoredWest = await state();
+  assert.equal(restoredWest.zoom, mobileZoom);
+  const poseKeys = ['x', 'z', 'yaw', 'pitch', 'distance', 'facing'];
+  for (const k of poseKeys) assert.equal(restoredWest[k], saved[k], k);
+  assert.deepEqual(await transfers(), ['false']);
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => window.roomProbe().x > -0.5);
+  await page.keyboard.up('d');
+  await settle();
+  assert.ok(await portal.isDisabled());
+  assert.ok(await destination.isDisabled());
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => window.roomProbe().x > 2.05);
+  await page.keyboard.up('d');
+  await settle();
+  const east = await state();
+  assert.ok(saved.x < -2 && east.x > 2);
+  console.log('distinct gates', { west: saved, east });
+  for (const [width, height] of [
+    [1440, 900],
+    [1366, 768],
+    [2560, 1440],
+    [390, 844],
+  ]) {
+    await timingViewport({ width, height });
+    assert.ok(await portal.isDisabled());
+    assert.ok(await destination.isEnabled());
+    await capture(`portal-${width}`);
+    const zoom = (await state()).zoom;
+    await destination.click();
+    await page.locator('main[data-zone="salomon"]:not([inert])').waitFor();
+    await settle();
+    await page.getByText(/Salomon non confirmé/).waitFor();
+    assert.equal(await destination.count(), 0);
+    assert.match(await portal.innerText(), /Retour au Belvédère/);
+    await capture(`zone-${width}`);
+    await page.locator('.arbitrations').click();
+    await dialog.getByText('Salomon non confirmé').waitFor();
+    await page.keyboard.press('e');
+    await frozen();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await portal.click();
+    await page.locator('main[data-zone="belvedere"]:not([inert])').waitFor();
+    await settle();
+    const restored = await state();
+    for (const k of poseKeys) assert.equal(restored[k], east[k], k);
+    assert.equal(restored.zoom, zoom);
+    assert.ok(await portal.isDisabled());
+    assert.ok(await destination.isEnabled());
+    assert.deepEqual(await transfers(), ['false']);
+    await capture(`return-${width}`);
+  }
+  assert.deepEqual(
+    await page.evaluate(() => window.locks),
+    Array.from({ length: 16 }, () => [true, false]).flat(),
+  );
+  await timingViewport(desktop);
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
   await page.keyboard.press('e');
   await crossing.waitFor();
@@ -367,11 +477,18 @@ try {
   assert.equal(await crossing.count(), 0);
   assert.equal(await page.locator('canvas').count(), 0);
   const hd = await browser.newPage({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 2 });
+  hd.on('pageerror', (e) => errors.push(e.message));
+  let fixture = null;
   hd.on('websocket', (ws) => errors.push(ws.url()));
   await hd.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.origin === base && route.request().method() === 'GET') {
-      if (url.pathname === '/hub-room-3d/feed') return route.fulfill({ status: 403 });
+      if (url.pathname === '/hub-room-3d/feed')
+        return route.fulfill(
+          fixture
+            ? { json: { ...fixture, generated_at: Math.floor(Date.now() / 1000) - fixture.delay } }
+            : { status: 403 },
+        );
       if (url.pathname === entry || url.pathname.startsWith('/hub-room-3d/assets/'))
         return route.continue();
     }
@@ -382,6 +499,86 @@ try {
   await hd.getByText('Accès refusé').waitFor();
   await hd.waitForFunction(() => document.querySelector('canvas')?.width === 1200);
   assert.equal(await hd.evaluate(() => typeof window.roomProbe), 'undefined');
+  const decision = {
+    id: 'QA-1',
+    title: 'QA · Choix de palette <img src=x onerror=alert(1)>',
+    status: 'blocked',
+    heartbeat_state: 'not-applicable',
+    block: { kind: 'needs_input', reason: 'Evan : ambre ou cuivre ? <script>1</script>' },
+  };
+  const agent = {
+    assignee: 'default',
+    avatar_id: 1,
+    visual_status: 'blocked',
+    running_proven: false,
+    cards: [
+      decision,
+      {
+        ...decision,
+        id: 'QA-2',
+        title: 'QA · Export',
+        block: { kind: 'capability', reason: 'Moteur indisponible' },
+      },
+    ],
+  };
+  fixture = {
+    delay: 0,
+    refresh_seconds: 10,
+    boards: [
+      {
+        id: 'qa',
+        label: 'QA · Simulation',
+        source_state: 'ok',
+        message: null,
+        agents: [
+          agent,
+          { ...agent, assignee: 'seo', avatar_id: 2, cards: [{ ...decision, id: 'QA-3' }] },
+        ],
+      },
+    ],
+  };
+  await hd.reload();
+  await hd.getByText('Hermes', { exact: true }).waitFor();
+  // The feed can render before the R3F effect has subscribed to keydown.
+  await hd.locator('canvas[data-player-ready]').waitFor();
+  assert.equal(await hd.locator('canvas').count(), 1);
+  assert.equal(await hd.evaluate(() => typeof window.roomProbe), 'undefined');
+  await hd.keyboard.down('d');
+  await hd.locator('.salomon-route:enabled').waitFor();
+  await hd.keyboard.up('d');
+  assert.ok(await hd.locator('.portal').isDisabled());
+  await hd.locator('.salomon-route').click();
+  await hd.locator('.arbitrations').filter({ hasText: '1 décision attend Evan' }).click();
+  const panel = hd.getByRole('dialog', { name: 'Salomon · Arbitrages' });
+  await panel.getByText('Blocage technique').waitFor();
+  assert.equal(await panel.locator('article').count(), 2);
+  const first = await panel.locator('article').first().innerText();
+  for (const text of ['QA · Simulation', 'blocked', decision.title, decision.block.reason])
+    assert.ok(first.includes(text));
+  assert.equal(await panel.locator('img,script').count(), 0);
+  for (const [width, height] of [
+    [1440, 900],
+    [1366, 768],
+    [2560, 1440],
+    [390, 844],
+  ]) {
+    await hd.setViewportSize({ width, height });
+    assert.ok(await panel.locator('.detail').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (process.argv[2])
+      await hd.screenshot({ path: `${process.argv[2]}/panel-${width}.png`, scale: 'css' });
+  }
+  agent.cards = [];
+  await panel.getByText(/Aucune décision/).waitFor();
+  assert.equal(await panel.locator('article').count(), 0);
+  agent.cards = [decision];
+  fixture.delay = 60;
+  await panel.getByText(/Flux périmé/).waitFor();
+  assert.equal(await panel.locator('.decision').count(), 0);
+  await panel.getByRole('button', { name: 'Fermer' }).click();
+  await panel.waitFor({ state: 'hidden' });
+  console.log(
+    'PASS Salomon: 4 exact returns, single controller, QA decision, technical, hostile, empty, stale',
+  );
   await hd.setViewportSize({ width: 390, height: 844 });
   await hd.goto(base + entry + '?qa');
   await hd.waitForFunction(() => window.roomProbe?.()?.frame > 2);

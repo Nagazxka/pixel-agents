@@ -2,6 +2,34 @@ import { useLayoutEffect, useRef } from 'react';
 
 import { type HermesCard, instanceId } from '../../hermes/model';
 import { type Profile, type RoomData, signals } from '../state/agentProjection';
+import type { ArbitrationView } from '../state/salomon';
+
+const categories = {
+  evan: 'Décision Evan',
+  technical: 'Blocage technique',
+  active: 'En cours',
+  unknown: 'Non confirmé',
+  stale: 'Données périmées',
+};
+export function Arbitrations({ view }: { view: ArbitrationView }) {
+  return (
+    <>
+      <h2 id="panel-title">Salomon · Arbitrages</h2>
+      <strong role="status">{view.summary}</strong>
+      {view.rows.map(({ card, board, instance, key, kind }) => (
+        <article key={key} className={kind === 'evan' ? 'decision' : undefined}>
+          <strong>{categories[kind]}</strong>
+          <small>
+            {instance} / {board} · #{card.id} · {card.status} ·{' '}
+            {kind === 'stale' ? 'Non actualisé' : `Flux : ${view.age} s`}
+          </small>
+          <div>{card.title}</div>
+          {card.block?.reason && <p>{card.block.reason}</p>}
+        </article>
+      ))}
+    </>
+  );
+}
 
 function Card({ card }: { card: HermesCard }) {
   return (
@@ -76,12 +104,14 @@ export function KanbanOverlay({ data }: { data: RoomData | null }) {
   );
 }
 export function RoomPanel({
+  arbitration,
   panel,
   close,
   data,
   notice,
 }: {
   panel: string;
+  arbitration?: ArbitrationView;
   close: () => void;
   data: RoomData | null;
   notice: string;
@@ -108,7 +138,9 @@ export function RoomPanel({
         <button onClick={close}>Fermer</button>
       </div>
       <div className="detail" tabIndex={0}>
-        {panel === 'kanban' ? (
+        {panel === 'salomon' && arbitration ? (
+          <Arbitrations view={arbitration} />
+        ) : panel === 'kanban' ? (
           <KanbanOverlay data={data} />
         ) : agent ? (
           <AgentHologram agent={agent} />

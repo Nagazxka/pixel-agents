@@ -7,6 +7,7 @@ import type { Zone } from '../state/navigation';
 import { AgentStation, KanbanBoard } from './AgentStation';
 import { Portal } from './Portal';
 import { RoomShell } from './RoomShell';
+import { Salomon } from './Salomon';
 
 // A direction-only sunset: the horizon stays at infinity during traversal.
 const sky = `
@@ -58,12 +59,14 @@ function Observatory({ agents }: { agents: Profile[] }) {
 }
 
 export function AgentRoomScene({
+  decisions,
   agents,
   receiver,
   open,
   zone,
 }: {
   agents: Profile[];
+  decisions: number;
   receiver?: { seat: (typeof seats)[number]; side: number; key: string };
   open: (key: string) => void;
   zone: Zone;
@@ -72,8 +75,10 @@ export function AgentRoomScene({
     <>
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
-      <KanbanBoard open={open} />
-      {zone === 'observatoire' ? (
+      {zone !== 'salomon' && <KanbanBoard open={open} />}
+      {zone === 'salomon' ? (
+        <Salomon pending={decisions > 0} open={open} />
+      ) : zone === 'observatoire' ? (
         <Observatory agents={agents} />
       ) : (
         <>
@@ -86,7 +91,8 @@ export function AgentRoomScene({
             />
           </mesh>
           <fog attach="fog" args={[ink.haze, 13, 45]} />
-          <Portal />
+          <Portal destination="observatoire" />
+          <Portal destination="salomon" />
           {seats.map((seat, index) => (
             <AgentStation
               key={index}

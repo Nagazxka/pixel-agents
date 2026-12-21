@@ -329,6 +329,40 @@ button {
     top: 154px;
   }
 }
+.arbitrations,
+.salomon-route {
+  position: absolute;
+  left: 24px;
+  bottom: 154px;
+  background: #161733f5;
+  color: #ffca74;
+  border: 1px solid currentColor;
+  font-weight: 650;
+}
+.salomon-route:enabled,
+.arbitrations:hover {
+  background: #ffca74;
+  color: #101533;
+}
+.arbitrations:hover small {
+  color: inherit;
+}
+.salomon-route:disabled {
+  cursor: default;
+}
+.arbitrations {
+  padding: 15px 20px;
+  text-align: left;
+  font-size: 16px;
+  max-width: min(320px, 90vw);
+}
+.decision {
+  border-color: #ffca74;
+}
+.decision strong,
+.decision p {
+  color: #ffca74;
+}
 .portal {
   position: absolute;
   bottom: 94px;
@@ -349,6 +383,17 @@ button {
 .portal b {
   border-color: #10182c66;
 }
+@media (min-width: 1101px) {
+  .salomon-route {
+    left: auto;
+    right: 24px;
+  }
+}
+@media (min-width: 1340px) {
+  main[data-zone='belvedere'] > :is(.portal, .salomon-route) {
+    bottom: 24px;
+  }
+}
 .crossing {
   position: fixed;
   inset: 0;
@@ -366,10 +411,32 @@ button {
   letter-spacing: 0.23em;
   color: aquamarine;
 }
-main[inert] > :is(header, nav, .effects, .labels, .portal, aside, footer, .expired, .transmission) {
+main[inert]
+  > :is(
+    header,
+    nav,
+    .effects,
+    .labels,
+    .portal,
+    .salomon-route,
+    .arbitrations,
+    aside,
+    footer,
+    .expired,
+    .transmission
+  ) {
   visibility: hidden;
 }
 @media (max-width: 1100px) {
+  .salomon-route,
+  .arbitrations {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 138px;
+    width: max-content;
+    font-size: 13px;
+    text-align: center;
+  }
   .portal {
     left: 50%;
     transform: translateX(-50%);
@@ -379,6 +446,6 @@ main[inert] > :is(header, nav, .effects, .labels, .portal, aside, footer, .expir
     font-size: 12px;
   }
   .transmission {
-    bottom: 145px;
+    bottom: 220px;
   }
 }

@@ -6,9 +6,18 @@ import { PlayerController } from './player/PlayerController';
 import type { Rig } from './player/ThirdPersonCamera';
 import { project, signals } from './state/agentProjection';
 import { stations } from './state/eventDiff';
-import { depart, home, pauseEffects, scheduleTrip, type Trip, zones } from './state/navigation';
+import {
+  depart,
+  home,
+  pauseEffects,
+  scheduleTrip,
+  type Trip,
+  type Zone,
+  zones,
+} from './state/navigation';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
+import { salomon } from './state/salomon';
 import { useEffects } from './state/useEffects';
 import { RoomPanel } from './ui/RoomPanels';
 import { WebGLFallback } from './ui/WebGLFallback';
@@ -46,7 +55,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const [rig] = useState<Rig>(() => ({ ...zones.belvedere.spawn, frame: 0 }));
   const [visit, setVisit] = useState(home);
   const [trip, setTrip] = useState<Trip | null>(null);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useState<Zone | null>(null);
   const here = zones[visit.zone];
   const outside = visit.zone !== 'belvedere';
   useEffect(() => {
@@ -81,15 +90,16 @@ function Room({ onLoss }: { onLoss: () => void }) {
   );
   const data = feed ? project(feed, now, snapshot.status === 'network') : null;
   const agents = data?.agents ?? [];
+  const arbitration = visit.zone === 'salomon' ? salomon(data) : undefined;
   const effectFeed = useMemo(
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
   );
   const fx = useEffects(data?.expired ? null : effectFeed, now, pauseEffects(trip, panel !== null));
   const tunnel = trip?.tunnel && !fx.reduced;
-  function cross() {
+  function cross(destination?: Zone) {
     if (trip || document.querySelector('nav details[open]')) return;
-    const next = depart(visit, rig, gate, fx.reduced || fx.disabled);
+    const next = depart(visit, rig, gate, fx.reduced || fx.disabled, destination);
     if (next) setTrip(next);
   }
   useEffect(() => {
@@ -142,6 +152,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
         >
           <PlayerController gate={gate} rig={rig} zone={visit.zone} onNear={setNear} />
           <AgentRoomScene
+            decisions={arbitration?.count ?? 0}
             agents={agents}
             zone={visit.zone}
             open={open}
@@ -166,15 +177,39 @@ function Room({ onLoss }: { onLoss: () => void }) {
                   </button>
                 ),
             )}
-          <button className="tag board" onClick={() => open('kanban')}>
-            Kanban
-          </button>
+          {!arbitration && (
+            <button className="tag board" onClick={() => open('kanban')}>
+              Kanban
+            </button>
+          )}
         </div>
         <header>
           <i /> SOLISTERN <span>/</span> {here.name}
         </header>
-        <button className="portal" disabled={!near || !!trip} aria-keyshortcuts="E" onClick={cross}>
-          {near ? <b>E</b> : 'Approchez de l’anneau · '}
+        {arbitration && (
+          <button className="arbitrations" aria-haspopup="dialog" onClick={() => open('salomon')}>
+            <strong aria-live="polite">{arbitration.summary}</strong>
+            <small>Consulter les cartes →</small>
+          </button>
+        )}
+        {!outside && (
+          <button
+            className="salomon-route"
+            disabled={near !== 'salomon' || !!trip}
+            aria-keyshortcuts={near === 'salomon' ? 'E' : undefined}
+            onClick={() => cross('salomon')}
+          >
+            {near === 'salomon' ? 'E · ' : 'Losange ambre · '}
+            {zones.salomon.name}
+          </button>
+        )}
+        <button
+          className="portal"
+          disabled={near !== here.to || !!trip}
+          aria-keyshortcuts={near === here.to ? 'E' : undefined}
+          onClick={() => cross(here.to)}
+        >
+          {near === here.to ? <b>E</b> : 'Anneau menthe · '}
           {outside ? 'Retour au ' : ''}
           {zones[here.to].name}
         </button>
@@ -230,7 +265,15 @@ function Room({ onLoss }: { onLoss: () => void }) {
           </div>
         )}
         {data?.expired && <div className="expired">Données périmées · {data.age} s</div>}
-        {panel && <RoomPanel panel={panel} data={data} notice={notice} close={() => open(null)} />}
+        {panel && (
+          <RoomPanel
+            arbitration={arbitration}
+            panel={panel}
+            data={data}
+            notice={notice}
+            close={() => open(null)}
+          />
+        )}
         <aside>
           <b>W</b>
           <b>A</b>

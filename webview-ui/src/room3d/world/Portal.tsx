@@ -3,27 +3,31 @@ import { useState } from 'react';
 import { DoubleSide } from 'three';
 
 import { ink } from '../palette';
-import { portal } from '../state/navigation';
+import { portals } from '../state/navigation';
 
 const [mint, amber] = ink.orbits;
 // A permeable light field, not a solid doorway or a pointer target over the agents.
-export function Portal() {
+export function Portal({ destination }: { destination: keyof typeof portals }) {
+  const portal = portals[destination];
+  const diamond = destination === 'salomon';
+  const color = diamond ? ink.gold : mint;
+  const sides = diamond ? 4 : 12;
   return (
-    <group position={[portal.x, 0, portal.z]} rotation-y={0.45} scale={0.8}>
+    <group position={[portal.x, 0, portal.z]} rotation-y={diamond ? -0.45 : 0.45} scale={0.8}>
       <mesh position-y={0.025} rotation-x={-Math.PI / 2}>
         <ringGeometry args={[0.95, 1.02, 32]} />
-        <meshBasicMaterial color={mint} />
+        <meshBasicMaterial color={color} />
       </mesh>
       {[0, 1, 2].map((i) => (
         <mesh key={i} position={[0, 1.23, -i * 0.16]} scale-y={1.24}>
-          <torusGeometry args={[0.98 - i * 0.13, i === 0 ? 0.035 : 0.014, 6, 12]} />
-          <meshBasicMaterial color={i === 1 ? amber : mint} />
+          <torusGeometry args={[0.98 - i * 0.13, i === 0 ? 0.035 : 0.014, 6, sides]} />
+          <meshBasicMaterial color={i === 1 ? amber : color} />
         </mesh>
       ))}
       <mesh position-y={1.23} scale-y={1.24}>
-        <circleGeometry args={[0.96, 12]} />
+        <circleGeometry args={[0.96, sides]} />
         <meshBasicMaterial
-          color={ink.field}
+          color={diamond ? ink.spire : ink.field}
           transparent
           opacity={0.35}
           side={DoubleSide}
@@ -32,7 +36,7 @@ export function Portal() {
       </mesh>
       <mesh position-y={1.23}>
         <octahedronGeometry args={[0.25]} />
-        <meshBasicMaterial color={amber} wireframe />
+        <meshBasicMaterial color={diamond ? ink.gold : amber} wireframe={!diamond} />
       </mesh>
     </group>
   );

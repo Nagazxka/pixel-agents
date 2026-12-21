@@ -4,13 +4,15 @@ import { useEffect, useRef } from 'react';
 import type { Group } from 'three';
 
 import { ink } from '../palette';
-import { nearPortal, type Zone } from '../state/navigation';
+import { nearbyDestination, type Zone } from '../state/navigation';
 import { type InputGate, move } from './motion';
 import { type Rig, ThirdPersonCamera } from './ThirdPersonCamera';
 
 const DRAG_SPEED = 0.005;
 const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 const STRIDE = 3.4;
+// Keep both gates in the initial portrait frame without changing the saved rig.
+const GATE_FRAME_ASPECT = 1.95;
 function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
   const { keys } = gate;
   const controller = new AbortController();
@@ -90,25 +92,35 @@ export function PlayerController({
   gate: InputGate;
   rig: Rig;
   zone: Zone;
-  onNear: (near: boolean) => void;
+  onNear: (near: Zone | null) => void;
 }) {
   const canvas = useThree((s) => s.gl.domElement);
   const camera = useThree((s) => s.camera);
-  const lastNear = useRef(false);
+  const lastNear = useRef<Zone | null>(null);
   const { keys } = gate;
   useEffect(() => {
     const stop = controls(canvas, rig, gate);
     camera.userData.controllers = (camera.userData.controllers ?? 0) + 1;
+    canvas.toggleAttribute('data-player-ready', true);
     return () => {
+      canvas.removeAttribute('data-player-ready');
       stop();
       camera.userData.controllers--;
     };
   }, [canvas, gate, rig, camera]);
   const body = useRef<Group>(null);
   const phase = useRef(0);
-  useFrame((_, dt) => {
+  useFrame(({ size }, dt) => {
+    const zoom =
+      zone === 'belvedere' && size.width < size.height
+        ? size.width / size.height / GATE_FRAME_ASPECT
+        : 1;
+    if (camera.zoom !== zoom) {
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+    }
     const next = move(rig, keys, rig.yaw, dt, zone === 'belvedere');
-    const near = nearPortal(zone, next);
+    const near = nearbyDestination(zone, next);
     if (near !== lastNear.current) {
       lastNear.current = near;
       onNear(near);

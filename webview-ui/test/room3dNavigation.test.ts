@@ -5,21 +5,29 @@ import { advance, initialEffects } from '../src/room3d/state/eventDiff';
 import {
   depart,
   home,
-  nearPortal,
+  nearbyDestination,
   pauseEffects,
+  portals,
   scheduleTrip,
   zones,
 } from '../src/room3d/state/navigation';
 import { qaTransferFeed } from '../src/room3d/state/qa';
 
 test('closed route with safe spawns and a reachable light gate outside spawn', () => {
-  expect(Object.keys(zones)).toEqual(['belvedere', 'observatoire']);
+  expect(Object.keys(zones)).toEqual(['belvedere', 'observatoire', 'salomon']);
   for (const zone of Object.values(zones)) {
-    expect(zones[zone.to].to).toBe(zone.id);
+    expect(zone.to).toBe(zone.id === 'belvedere' ? 'observatoire' : 'belvedere');
     expect(blocked(zone.spawn.x, zone.spawn.z)).toBe(false);
   }
-  expect(nearPortal(home.zone, zones.belvedere.spawn)).toBe(false);
-  expect(nearPortal(home.zone, pose)).toBe(true);
+  expect(nearbyDestination(home.zone, zones.belvedere.spawn)).toBeNull();
+  expect(nearbyDestination(home.zone, pose)).toBe('observatoire');
+  const { observatoire: west, salomon: east } = portals;
+  expect(Math.hypot(east.x - west.x, east.z - west.z)).toBeGreaterThan(east.radius + west.radius);
+  for (const [id, point] of Object.entries(portals)) {
+    expect(blocked(point.x, point.z)).toBe(false);
+    expect(nearbyDestination(home.zone, point)).toBe(id);
+    expect(nearbyDestination(home.zone, { ...point, z: point.z - point.radius - 0.01 })).toBeNull();
+  }
 });
 const pose = { x: -1.6, z: 4.15, yaw: 0.71, pitch: 0.49, distance: 6, facing: 1.2 };
 test('one crossing locks movement and further departures, even before React paints', () => {
@@ -52,6 +60,23 @@ test('quiet crossing and exact return by value, not by rig reference', () => {
   expect(
     depart({ ...trip.arrival, saved: { ...pose, x: 4, z: 0 } }, rig, inputGate(), false)?.pose,
   ).toEqual(zones.belvedere.spawn);
+});
+test('each gate rejects the other destination and returns to its own exact pose', () => {
+  const gate = inputGate();
+  const east = { ...pose, x: 2.3 };
+  expect(depart(home, zones.belvedere.spawn, gate, false, 'salomon')).toBeNull();
+  expect(depart(home, pose, gate, false, 'salomon')).toBeNull();
+  expect(depart(home, east, gate, false, 'observatoire')).toBeNull();
+  const trip = depart(home, east, gate, false, 'salomon')!;
+  expect(trip.arrival.zone).toBe('salomon');
+  expect(trip.pose).toEqual(zones.salomon.spawn);
+  expect(depart(home, pose, gate, false)).toBeNull();
+  gate.panel(null);
+  expect(depart(trip.arrival, trip.pose, gate, false, 'salomon')).toBeNull();
+  expect(depart(trip.arrival, trip.pose, gate, true, 'observatoire')).toBeNull();
+  expect(depart(trip.arrival, trip.pose, gate, true)).toMatchObject({ arrival: home, pose: east });
+  const west = depart(home, pose, inputGate(), false)!;
+  expect(depart(west.arrival, west.pose, inputGate(), true, 'salomon')).toBeNull();
 });
 test('transition consumes handoffs without replay on arrival', () => {
   const trip = depart(home, pose, inputGate(), false)!;

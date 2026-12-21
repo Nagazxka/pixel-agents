@@ -6,8 +6,11 @@ export interface Pose extends Position {
   distance: number;
   facing: number;
 }
-export type Zone = 'belvedere' | 'observatoire';
-export const portal = { x: -3.32, z: 4.7, radius: 1.85 };
+export type Zone = 'belvedere' | 'observatoire' | 'salomon';
+export const portals = {
+  observatoire: { x: -3.32, z: 4.7, radius: 1.85 },
+  salomon: { x: 3.32, z: 4.7, radius: 1.65 },
+} as const;
 const spawn = { x: 0, z: 4, yaw: 0, pitch: 0.32, distance: 6, facing: 0 };
 export const zones = {
   belvedere: { id: 'belvedere', name: 'Belvédère', to: 'observatoire', spawn },
@@ -17,14 +20,25 @@ export const zones = {
     to: 'belvedere',
     spawn: { ...spawn, z: 0, pitch: 0.38 },
   },
+  salomon: {
+    id: 'salomon',
+    name: 'Salomon · Arbitrages',
+    to: 'belvedere',
+    spawn: { ...spawn, z: -2, pitch: 0.25 },
+  },
 } as const satisfies { [K in Zone]: { id: K; name: string; to: Zone; spawn: Pose } };
 export interface Visit {
   zone: Zone;
   saved?: Pose;
 }
 export const home: Visit = { zone: 'belvedere' };
-export function nearPortal(zone: Zone, p: Position) {
-  return zone !== 'belvedere' || Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius;
+export function nearbyDestination(zone: Zone, p: Position): Zone | null {
+  if (zone !== 'belvedere') return 'belvedere';
+  for (const id of ['observatoire', 'salomon'] as const) {
+    const portal = portals[id];
+    if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius) return id;
+  }
+  return null;
 }
 export interface Trip {
   arrival: Visit;
@@ -43,9 +57,15 @@ export function scheduleTrip(trip: Trip, swap: () => void, finish: () => void) {
     clearTimeout(end);
   };
 }
-export function depart(visit: Visit, rig: Pose, gate: InputGate, quiet: boolean): Trip | null {
-  if (!gate.canDrag() || !nearPortal(visit.zone, rig)) return null;
-  const zone = zones[visit.zone].to;
+export function depart(
+  visit: Visit,
+  rig: Pose,
+  gate: InputGate,
+  quiet: boolean,
+  destination?: Zone,
+): Trip | null {
+  const zone = nearbyDestination(visit.zone, rig);
+  if (!gate.canDrag() || !zone || (destination !== undefined && destination !== zone)) return null;
   const { x, z, yaw, pitch, distance, facing } = rig;
   const saved = visit.saved;
   const returning = zone === 'belvedere';

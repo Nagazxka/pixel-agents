@@ -36,6 +36,7 @@ export function ThirdPersonCamera({ rig }: { rig: Rig }) {
       return {
         ...rig,
         controllers: camera.userData.controllers,
+        zoom: camera.zoom,
         geometries: gl.info.memory.geometries,
         textures: gl.info.memory.textures,
         distance: Math.hypot(x - rig.x, y - TARGET_HEIGHT, z - rig.z),
