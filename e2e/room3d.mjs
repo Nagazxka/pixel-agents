@@ -24,7 +24,12 @@ try {
   page.on('websocket', (ws) => errors.push(ws.url()));
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === base && url.pathname.startsWith('/hub-room-3d/')) return route.continue();
+    if (
+      route.request().method() === 'GET' &&
+      url.origin === base &&
+      (url.pathname === entry || url.pathname.startsWith('/hub-room-3d/assets/'))
+    )
+      return route.continue();
     errors.push(url.pathname);
     return route.abort();
   });
@@ -34,7 +39,42 @@ try {
   async function capture(name) {
     if (process.argv[2]) await page.screenshot({ path: `${process.argv[2]}/${name}.png` });
   }
+  await page.getByText('QA · Simulation').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.tag').length === 7);
   await capture('desktop');
+  const dialog = page.getByRole('dialog');
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.roomProbe().z < 3.7);
+  await page.keyboard.up('w');
+  // Hit the avatar below its DOM label, not the roster or a test-only API.
+  const tag = await page.locator('.tag').filter({ hasText: 'Nova' }).boundingBox();
+  await page.mouse.click(tag.x + tag.width / 2, tag.y + tag.height + 50);
+  await dialog.getByText('En attente du nuancier').waitFor();
+  assert.ok((await dialog.innerText()).includes('<img src=x onerror=alert(1)>'));
+  assert.equal(await dialog.locator('img').count(), 0);
+  await capture('hologramme');
+  async function frozen() {
+    const p = await state();
+    await page.keyboard.down('w');
+    await page.mouse.move(10, 300);
+    await page.mouse.down();
+    await page.mouse.move(190, 400);
+    await page.mouse.up();
+    await page.waitForFunction((f) => window.roomProbe().frame > f + 2, p.frame);
+    await page.keyboard.up('w');
+    const q = await state();
+    assert.deepEqual([p.x, p.z, p.yaw, p.pitch], [q.x, q.z, q.yaw, q.pitch]);
+  }
+  await frozen();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  const board = await page.locator('.tag.board').boundingBox();
+  await page.mouse.click(board.x + board.width / 2, board.y + board.height + 12);
+  await dialog.getByText('Atelier solaire').first().waitFor();
+  await capture('kanban');
+  await frozen();
+  await dialog.getByRole('button', { name: 'Fermer' }).click();
+  await dialog.waitFor({ state: 'hidden' });
   const start = await state();
   console.log({ base, start });
   console.log(
@@ -112,12 +152,44 @@ try {
   );
   await page.getByRole('alert').waitFor();
   const hd = await browser.newPage({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 2 });
+  hd.on('websocket', (ws) => errors.push(ws.url()));
+  await hd.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === base && route.request().method() === 'GET') {
+      if (url.pathname === '/hub-room-3d/feed') return route.fulfill({ status: 403 });
+      if (url.pathname === entry || url.pathname.startsWith('/hub-room-3d/assets/'))
+        return route.continue();
+    }
+    errors.push(url.pathname);
+    return route.abort();
+  });
   await hd.goto(base + entry);
+  await hd.getByText('Accès refusé').waitFor();
   await hd.waitForFunction(() => document.querySelector('canvas')?.width === 1200);
   assert.equal(await hd.evaluate(() => typeof window.roomProbe), 'undefined');
   await hd.setViewportSize({ width: 390, height: 844 });
+  await hd.goto(base + entry + '?qa');
+  await hd.waitForFunction(() => window.roomProbe?.()?.frame > 2);
   await hd.getByText(/clavier physique/i).waitFor();
-  if (process.argv[2]) await hd.screenshot({ path: `${process.argv[2]}/mobile.png` });
+  assert.ok(await hd.evaluate(() => document.body.scrollWidth <= innerWidth));
+  assert.ok(
+    await hd.evaluate(() =>
+      document.querySelector('nav').getBoundingClientRect().top >=
+      document.querySelector('header').getBoundingClientRect().bottom + 4,
+    ),
+  );
+  if (process.argv[2]) await hd.screenshot({ path: `${process.argv[2]}/mobile.png`, scale: 'css' });
+  await hd.locator('summary').click();
+  await hd.getByRole('button', { name: /Vega.*Sans siège/ }).click();
+  await hd
+    .getByRole('dialog')
+    .getByText(/Aucune carte/)
+    .waitFor();
+  await hd.keyboard.press('Escape');
+  await hd.locator('nav button').first().click();
+  assert.ok(await hd.locator('.detail').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  if (process.argv[2])
+    await hd.screenshot({ path: `${process.argv[2]}/mobile-kanban.png`, scale: 'css' });
   await hd.close();
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null;
@@ -131,7 +203,7 @@ try {
   assert.equal((await legacy.goto(base + '/hub-room/hermes-room.html')).status(), 200);
   await legacy.locator('#root > *').first().waitFor();
   console.log(
-    'PASS: movement, edge, blur, orbit, resize, DPR, mobile, WebGL loss/absence, network, local 2D (feed denied)',
+    'PASS: QA avatar + board hit, hostile text, input lock, Escape, close, movement, edge, blur, orbit, resize, DPR, overflow profile, mobile Kanban, WebGL loss/absence, network, local 2D (feed denied)',
   );
 } finally {
   await browser?.close();

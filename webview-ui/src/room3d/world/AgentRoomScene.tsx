@@ -1,7 +1,10 @@
 import { BackSide } from 'three';
 
 import { ink } from '../palette';
+import type { InputGate } from '../player/motion';
 import { PlayerController } from '../player/PlayerController';
+import { type Profile, seats } from '../state/agentProjection';
+import { AgentStation, KanbanBoard } from './AgentStation';
 import { RoomShell } from './RoomShell';
 
 // A direction-only sunset: the horizon stays at infinity during traversal.
@@ -18,7 +21,15 @@ const sky = `
     #include <colorspace_fragment>
   }`;
 
-export function AgentRoomScene() {
+export function AgentRoomScene({
+  agents,
+  open,
+  gate,
+}: {
+  agents: Profile[];
+  open: (key: string) => void;
+  gate: InputGate;
+}) {
   return (
     <>
       <mesh>
@@ -32,7 +43,11 @@ export function AgentRoomScene() {
       <fog attach="fog" args={[ink.haze, 13, 45]} />
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
-      <PlayerController />
+      <PlayerController gate={gate} />
+      {seats.map((_, index) => (
+        <AgentStation key={index} index={index} agent={agents[index]} open={open} />
+      ))}
+      <KanbanBoard open={open} />
       <RoomShell />
     </>
   );

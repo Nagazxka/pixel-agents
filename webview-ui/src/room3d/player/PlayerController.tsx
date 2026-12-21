@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
 
 import { ink } from '../palette';
-import { move } from './motion';
+import { type InputGate, move } from './motion';
 import { type Rig, ThirdPersonCamera } from './ThirdPersonCamera';
 
 const DRAG_SPEED = 0.005;
 const WALK_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
 const STRIDE = 3.4;
-function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
+function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
+  const { keys } = gate;
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let drag: PointerEvent | null = null;
@@ -22,8 +23,13 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
     'keydown',
     (e) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || !WALK_KEYS.includes(e.code)) return;
-      if (e.target !== document.body && e.target !== canvas) return;
-      keys.add(e.code);
+      if (
+        e.target !== document.body &&
+        e.target !== canvas &&
+        !(e.target instanceof HTMLButtonElement)
+      )
+        return;
+      gate.press(e.code);
     },
     options,
   );
@@ -34,7 +40,7 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || !e.isPrimary) return;
+      if (!gate.canDrag() || e.button !== 0 || !e.isPrimary) return;
       canvas.setPointerCapture(e.pointerId);
       drag = e;
     },
@@ -43,7 +49,7 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
   canvas.addEventListener(
     'pointermove',
     (e) => {
-      if (!drag || drag.pointerId !== e.pointerId) return;
+      if (!gate.canDrag() || !drag || drag.pointerId !== e.pointerId) return;
       rig.yaw += (e.clientX - drag.clientX) * DRAG_SPEED;
       rig.pitch = Math.min(
         0.9,
@@ -66,11 +72,11 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, keys: Set<string>) {
   };
 }
 
-export function PlayerController() {
+export function PlayerController({ gate }: { gate: InputGate }) {
   const canvas = useThree((s) => s.gl.domElement);
   const [rig] = useState<Rig>(() => ({ x: 0, z: 4, yaw: 0, pitch: 0.32, frame: 0 }));
-  const [keys] = useState(() => new Set<string>());
-  useEffect(() => controls(canvas, rig, keys), [canvas, keys, rig]);
+  const { keys } = gate;
+  useEffect(() => controls(canvas, rig, gate), [canvas, gate, rig]);
   const body = useRef<Group>(null);
   const phase = useRef(0);
   useFrame((_, dt) => {

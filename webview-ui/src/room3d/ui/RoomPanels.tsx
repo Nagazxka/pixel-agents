@@ -1,0 +1,121 @@
+import { useLayoutEffect, useRef } from 'react';
+
+import { type HermesCard, instanceId } from '../../hermes/model';
+import { type Profile, type RoomData, signals } from '../state/agentProjection';
+
+function Card({ card }: { card: HermesCard }) {
+  return (
+    <article>
+      <small>
+        {card.boardLabel} · {card.status} · Signal : {card.heartbeat_state}
+      </small>
+      <strong>{card.title}</strong>
+      {card.block && <p>{card.block.reason}</p>}
+    </article>
+  );
+}
+export function AgentHologram({ agent }: { agent: Profile }) {
+  const [label, color] = signals[agent.state];
+  return (
+    <>
+      <h2 id="panel-title">{agent.name}</h2>
+      <div>
+        {agent.instance} · {agent.seat ? 'En station' : 'Sans siège'} ·{' '}
+        <strong style={{ color }}>{label}</strong>
+      </div>
+      {!agent.groups.length && <p>{agent.boards.join(' · ')} · Aucune carte</p>}
+      {agent.groups.map((group) => (
+        <div key={group.state}>
+          <h3 style={{ color: signals[group.state][1] }}>
+            {signals[group.state][0]} · {group.cards.length}
+          </h3>
+          {group.cards.map((card, i) => (
+            <Card key={i} card={card} />
+          ))}
+        </div>
+      ))}{' '}
+    </>
+  );
+}
+export function KanbanOverlay({ data }: { data: RoomData | null }) {
+  return (
+    <>
+      <h2 id="panel-title">Kanban</h2>
+      {data?.boards.map((board, index) => {
+        const items = data.agents
+          .filter((agent) => agent.instance === instanceId(board))
+          .flatMap((agent) =>
+            agent.groups.flatMap((group) =>
+              group.cards
+                .filter((card) => card.boardId === board.id)
+                .map((card) => ({ card, agent, state: group.state })),
+            ),
+          );
+        return (
+          <div key={index}>
+            <h3>{board.label}</h3>
+            <small>
+              {board.instance_label ?? instanceId(board)}
+              {board.source_state === 'unavailable' ? ' · Source indisponible' : ''}
+            </small>
+            {!items.length && <p>Aucune carte disponible</p>}
+            <div className="cards">
+              {items.map(({ card, agent, state }, i) => (
+                <div key={i}>
+                  <strong style={{ color: signals[state][1] }}>
+                    {agent.name} · {signals[state][0]}
+                  </strong>
+                  <Card card={card} />
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+export function RoomPanel({
+  panel,
+  close,
+  data,
+  notice,
+}: {
+  panel: string;
+  close: () => void;
+  data: RoomData | null;
+  notice: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  const agent = data?.agents.find((a) => a.key === panel);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="panel-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      className={panel === 'kanban' ? 'wide' : ''}
+    >
+      <div className="bar">
+        <small>{notice}</small>
+        <button onClick={close}>Fermer</button>
+      </div>
+      <div className="detail" tabIndex={0}>
+        {panel === 'kanban' ? (
+          <KanbanOverlay data={data} />
+        ) : agent ? (
+          <AgentHologram agent={agent} />
+        ) : (
+          <h2 id="panel-title">Profil indisponible</h2>
+        )}
+      </div>
+    </dialog>
+  );
+}

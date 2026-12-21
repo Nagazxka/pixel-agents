@@ -1,3 +1,22 @@
+import { seats } from '../state/agentProjection';
+
+export function inputGate() {
+  const keys = new Set<string>();
+  let paused = false;
+  return {
+    keys,
+    press(code: string) {
+      if (!paused) keys.add(code);
+    },
+    canDrag: () => !paused,
+    panel(value: string | null) {
+      paused = value !== null;
+      keys.clear();
+    },
+  };
+}
+export type InputGate = ReturnType<typeof inputGate>;
+
 export interface Position {
   x: number;
   z: number;
@@ -11,6 +30,7 @@ export const HALF_DEPTH = 0.85;
 const RADIUS = 0.4;
 const limit = (v: number) => Math.min(EDGE - RADIUS, Math.max(RADIUS - EDGE, v));
 function blocked(x: number, z: number) {
+  if (seats.some((seat) => Math.hypot(x - seat.x, z - seat.z) < 1.05)) return true;
   return (
     Math.abs(z) < HALF_DEPTH + RADIUS &&
     PLANTERS.some((center) => Math.abs(center - x) < HALF_WIDTH + RADIUS)
