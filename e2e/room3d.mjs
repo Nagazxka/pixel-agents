@@ -206,6 +206,155 @@ try {
   assert.ok(turned.pitch <= 0.9 && turned.pitch >= 0.25 && Math.abs(turned.distance - 6) < 0.001);
   console.log({ stopped, turned });
   await capture('orbit');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await page.waitForFunction(() => window.roomProbe?.()?.frame > 2);
+  await replay.waitFor();
+  const portal = page.locator('.portal');
+  const crossing = page.locator('.crossing');
+  const canvas = await page.locator('canvas').elementHandle();
+  await page.keyboard.press('e');
+  assert.ok(await portal.isDisabled());
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.roomProbe().x < -2.05);
+  await page.keyboard.up('a');
+  await page.mouse.move(640, 380);
+  await page.mouse.down();
+  await page.mouse.move(664, 395);
+  await page.mouse.up();
+  async function settle() {
+    await page.waitForFunction((f) => window.roomProbe().frame > f + 1, (await state()).frame);
+    assert.equal(await page.locator('canvas').count(), 1);
+    assert.ok(await canvas.evaluate((c) => c === document.querySelector('canvas')));
+    assert.equal((await state()).controllers, 1);
+  }
+  await settle();
+  const saved = await state();
+  assert.ok(saved.yaw !== 0 && saved.pitch !== 0.32);
+  await capture('portal');
+  await page.evaluate(() => {
+    window.durations = [];
+    window.tunnels = [];
+    window.locks = [];
+    let since;
+    // Observe only the lock, not sibling updates that could restart the stopwatch.
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        const locked = change.oldValue === null;
+        window.locks.push(locked);
+        if (locked) {
+          since = performance.now();
+          window.tunnels.push(document.querySelector('.crossing')?.dataset.tunnel);
+        } else {
+          window.durations.push(performance.now() - since);
+        }
+      }
+    }).observe(document.querySelector('main'), {
+      attributeFilter: ['inert'],
+      attributeOldValue: true,
+    });
+  });
+  async function heap() {
+    await cdp.send('HeapProfiler.collectGarbage');
+    return (await cdp.send('Runtime.getHeapUsage')).usedSize;
+  }
+  const beforeHeap = await heap();
+  // Step one outbound trip per mode; keep the other four passages in real time.
+  const stepped = [1250, null, null, null, 260, null];
+  const wallLimit = 4000;
+  const desktop = page.viewportSize();
+  async function timingViewport(size) {
+    await page.setViewportSize(size);
+    await settle();
+  }
+  for (let i = 0; i < 3; i++) {
+    // Keep visual comparisons at full size, bound SwiftShader work for live timers.
+    if (i === 1) await timingViewport({ width: 800, height: 500 });
+    if (i === 2) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.getByText(/Mouvement réduit/).waitFor();
+    }
+    const duration = stepped[2 * i];
+    if (duration) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
+    await page.keyboard.press('e');
+    if (duration) {
+      await crossing.waitFor({ timeout: wallLimit });
+      await page.keyboard.press('e');
+      await page.keyboard.down('w');
+      const half = duration / 2;
+      await page.clock.fastForward(half - 1);
+      assert.equal(await page.locator('main[inert][data-zone="belvedere"]').count(), 1);
+      if (!i) await capture('tunnel');
+      await page.clock.fastForward(1);
+      await page.locator('main[inert][data-zone="observatoire"]').waitFor({ timeout: wallLimit });
+      await page.keyboard.press('e');
+      await page.clock.fastForward(half - 1);
+      assert.equal(await page.locator('main[inert][data-zone="observatoire"]').count(), 1);
+      await page.clock.fastForward(1);
+      await crossing.waitFor({ state: 'detached', timeout: wallLimit });
+      assert.equal(await page.locator('main[inert]').count(), 0);
+      await page.clock.resume();
+    }
+    await crossing.waitFor({ state: 'hidden', timeout: wallLimit });
+    await settle();
+    if (duration) await page.keyboard.up('w');
+    assert.equal(await page.locator('main').getAttribute('data-zone'), 'observatoire');
+    assert.equal(await page.locator('.tag').count(), 1);
+    const arrived = await state();
+    assert.deepEqual([arrived.x, arrived.z, arrived.yaw, arrived.pitch], [0, 0, 0, 0.38]);
+    if (!i) {
+      await capture('destination');
+      await page.locator('.tag.board').click();
+      await dialog.getByText('Atelier solaire').first().waitFor();
+      await page.keyboard.press('e');
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await crossing.count(), 0);
+      await page.keyboard.down('d');
+      await page.waitForFunction(() => window.roomProbe().x > 0.4);
+      await page.keyboard.up('d');
+      await timingViewport({ width: 800, height: 500 });
+    }
+    await portal.click();
+    await crossing.waitFor({ state: 'hidden', timeout: wallLimit });
+    await settle();
+    assert.equal(await page.locator('main').getAttribute('data-zone'), 'belvedere');
+    const restored = await state();
+    console.log('return', i, restored);
+    for (const k of ['x', 'z', 'yaw', 'pitch', 'distance', 'facing'])
+      assert.ok(Math.abs(saved[k] - restored[k]) < 1e-6, k);
+    assert.deepEqual(await transfers(), ['false']);
+    if (!i) {
+      await timingViewport(desktop);
+      await capture('return');
+    }
+  }
+  await timingViewport(desktop);
+  const durations = await page.evaluate(() => window.durations);
+  console.log('portal', { saved, durations, beforeHeap, afterHeap: await heap() });
+  assert.equal(durations.length, 6);
+  assert.deepEqual(await page.evaluate(() => window.tunnels), [
+    'true',
+    'true',
+    'true',
+    'true',
+    'false',
+    'false',
+  ]);
+  assert.deepEqual(
+    await page.evaluate(() => window.locks),
+    stepped.flatMap(() => [true, false]),
+  );
+  durations.forEach((ms, i) => {
+    if (stepped[i]) assert.equal(ms, stepped[i]);
+    // Live DOM commits include SwiftShader stalls. Keep the existing wall watchdog.
+    else assert.ok(ms >= (i < 4 ? 1200 : 240) && ms < wallLimit, `trip ${i}: ${ms} ms`);
+  });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByText('Effets · Oui').waitFor();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
+  await page.keyboard.press('e');
+  await crossing.waitFor();
   await page.evaluate(() =>
     document
       .querySelector('canvas')
@@ -214,6 +363,9 @@ try {
       .loseContext(),
   );
   await page.getByRole('alert').waitFor();
+  await page.clock.resume();
+  assert.equal(await crossing.count(), 0);
+  assert.equal(await page.locator('canvas').count(), 0);
   const hd = await browser.newPage({ viewport: { width: 800, height: 500 }, deviceScaleFactor: 2 });
   hd.on('websocket', (ws) => errors.push(ws.url()));
   await hd.route('**/*', (route) => {

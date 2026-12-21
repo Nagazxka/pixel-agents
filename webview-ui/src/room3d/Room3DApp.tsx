@@ -2,8 +2,11 @@ import { Canvas } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { inputGate } from './player/motion';
+import { PlayerController } from './player/PlayerController';
+import type { Rig } from './player/ThirdPersonCamera';
 import { project, signals } from './state/agentProjection';
 import { stations } from './state/eventDiff';
+import { depart, home, pauseEffects, scheduleTrip, type Trip, zones } from './state/navigation';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
 import { useEffects } from './state/useEffects';
@@ -12,6 +15,7 @@ import { WebGLFallback } from './ui/WebGLFallback';
 import { AgentRoomScene } from './world/AgentRoomScene';
 import { StationLabels } from './world/AgentStation';
 import { HandoffEffect } from './world/HandoffEffect';
+import { Tunnel } from './world/Portal';
 
 function available() {
   try {
@@ -39,6 +43,26 @@ const labels = {
 };
 function Room({ onLoss }: { onLoss: () => void }) {
   const [gate] = useState(inputGate);
+  const [rig] = useState<Rig>(() => ({ ...zones.belvedere.spawn, frame: 0 }));
+  const [visit, setVisit] = useState(home);
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [near, setNear] = useState(false);
+  const here = zones[visit.zone];
+  const outside = visit.zone !== 'belvedere';
+  useEffect(() => {
+    if (!trip) return;
+    return scheduleTrip(
+      trip,
+      () => {
+        Object.assign(rig, trip.pose);
+        setVisit(trip.arrival);
+      },
+      () => {
+        gate.panel(null);
+        setTrip(null);
+      },
+    );
+  }, [gate, rig, trip]);
   const layer = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<string | null>(null);
   const [now, tick] = useState(seconds);
@@ -61,9 +85,30 @@ function Room({ onLoss }: { onLoss: () => void }) {
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
   );
-  const fx = useEffects(data?.expired ? null : effectFeed, now, panel !== null);
+  const fx = useEffects(data?.expired ? null : effectFeed, now, pauseEffects(trip, panel !== null));
+  const tunnel = trip?.tunnel && !fx.reduced;
+  function cross() {
+    if (trip || document.querySelector('nav details[open]')) return;
+    const next = depart(visit, rig, gate, fx.reduced || fx.disabled);
+    if (next) setTrip(next);
+  }
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        e.code === 'KeyE' &&
+        !e.repeat &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.defaultPrevented
+      )
+        cross();
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
   const event = fx.current;
-  const route = event && stations(event, agents);
+  const route = !outside && event && stations(event, agents);
   const source = qa
     ? 'QA · Simulation'
     : snapshot.status === 'loading'
@@ -80,109 +125,128 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const notice =
     source + (data ? ` · ${data.expired ? 'Périmé · ' : ''}${Math.max(0, data.age)} s` : '');
   function open(key: string | null) {
+    if (trip || (key !== null && !gate.canDrag())) return;
     gate.panel(key);
     setPanel(key);
   }
   return (
-    <main onContextMenu={(e) => e.preventDefault()}>
-      <Canvas
-        dpr={[1, 1.5]}
-        camera={{ fov: 54, near: 0.1, far: 150 }}
-        fallback={<WebGLFallback />}
-        onCreated={({ gl }) =>
-          gl.domElement.addEventListener('webglcontextlost', onLoss, { once: true })
-        }
-      >
-        <AgentRoomScene
-          agents={agents}
-          gate={gate}
-          open={open}
-          receiver={
-            route
-              ? { seat: route.to, side: route.from.x < route.to.x ? -1 : 1, key: event.key }
-              : undefined
+    <>
+      <main inert={!!trip} data-zone={visit.zone} onContextMenu={(e) => e.preventDefault()}>
+        <Canvas
+          dpr={[1, 1.5]}
+          camera={{ fov: 54, near: 0.1, far: 150 }}
+          fallback={<WebGLFallback />}
+          onCreated={({ gl }) =>
+            gl.domElement.addEventListener('webglcontextlost', onLoss, { once: true })
           }
-        />
-        <StationLabels layer={layer} />
-        {route && <HandoffEffect key={event.key} {...route} />}
-      </Canvas>
-      <div ref={layer} className="labels">
-        {agents.map(
-          (a, index) =>
-            a.seat && (
-              <button key={a.key} className="tag" data-seat={index} onClick={() => open(a.key)}>
-                {a.name}
-                <small style={{ color: signals[a.state][1] }}>{signals[a.state][0]}</small>
-              </button>
-            ),
-        )}
-        <button className="tag board" onClick={() => open('kanban')}>
-          Kanban
-        </button>
-      </div>
-      <header>
-        <i /> SOLISTERN <span>/</span> Belvédère
-      </header>
-      <nav>
-        <small role="status">{source}</small>
-        <button onClick={() => open('kanban')}>Kanban</button>
-        {agents.length > 0 && (
-          <details>
-            <summary>Équipe · {agents.length}</summary>
-            <div className="roster">
-              {agents.map((a) => (
-                <button
-                  key={a.key}
-                  onClick={(e) => {
-                    e.currentTarget.closest('details')?.removeAttribute('open');
-                    open(a.key);
-                  }}
-                >
-                  {a.name} · {a.instance}
-                  {!a.seat ? ' · Sans siège' : ''}
-                  <small style={{ color: signals[a.state][1] }}>{signals[a.state][0]}</small>
-                </button>
-              ))}
-            </div>
-          </details>
-        )}
-      </nav>
-      <div className="effects">
-        <button
-          aria-pressed={!fx.disabled && !fx.reduced}
-          disabled={fx.reduced}
-          onClick={fx.toggle}
         >
-          Effets · {fx.reduced ? 'Mouvement réduit' : fx.disabled ? 'Non' : 'Oui'}
+          <PlayerController gate={gate} rig={rig} zone={visit.zone} onNear={setNear} />
+          <AgentRoomScene
+            agents={agents}
+            zone={visit.zone}
+            open={open}
+            receiver={
+              route
+                ? { seat: route.to, side: route.from.x < route.to.x ? -1 : 1, key: event.key }
+                : undefined
+            }
+          />
+          <StationLabels layer={layer} />
+          {route && <HandoffEffect key={event.key} {...route} />}
+          {tunnel && <Tunnel />}
+        </Canvas>
+        <div ref={layer} className="labels">
+          {!outside &&
+            agents.map(
+              (a, index) =>
+                a.seat && (
+                  <button key={a.key} className="tag" data-seat={index} onClick={() => open(a.key)}>
+                    {a.name}
+                    <small style={{ color: signals[a.state][1] }}>{signals[a.state][0]}</small>
+                  </button>
+                ),
+            )}
+          <button className="tag board" onClick={() => open('kanban')}>
+            Kanban
+          </button>
+        </div>
+        <header>
+          <i /> SOLISTERN <span>/</span> {here.name}
+        </header>
+        <button className="portal" disabled={!near || !!trip} aria-keyshortcuts="E" onClick={cross}>
+          {near ? <b>E</b> : 'Approchez de l’anneau · '}
+          {outside ? 'Retour au ' : ''}
+          {zones[here.to].name}
         </button>
-        {fx.replay && <button onClick={fx.replay}>Rejouer en local</button>}
-      </div>
-      {event && (
-        <div
-          className="transmission"
-          key={event.key}
-          role="status"
-          data-replay={Boolean(fx.replaying)}
-        >
-          <small>
-            {fx.replaying ? 'Replay local · ' : ''}
-            {labels[event.kind]} · {event.instance} / {event.board} · #{event.id}
-          </small>
-          <strong>
-            {event.kind === 'card_reassigned' ? `${event.from} → ` : ''}
-            {event.to}
-          </strong>
+        <nav>
+          <small role="status">{source}</small>
+          <button onClick={() => open('kanban')}>Kanban</button>
+          {agents.length > 0 && (
+            <details>
+              <summary>Équipe · {agents.length}</summary>
+              <div className="roster">
+                {agents.map((a) => (
+                  <button
+                    key={a.key}
+                    onClick={(e) => {
+                      e.currentTarget.closest('details')?.removeAttribute('open');
+                      open(a.key);
+                    }}
+                  >
+                    {a.name} · {a.instance}
+                    {!a.seat ? ' · Sans siège' : ''}
+                    <small style={{ color: signals[a.state][1] }}>{signals[a.state][0]}</small>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+        </nav>
+        <div className="effects">
+          <button
+            aria-pressed={!fx.disabled && !fx.reduced}
+            disabled={fx.reduced}
+            onClick={fx.toggle}
+          >
+            Effets · {fx.reduced ? 'Mouvement réduit' : fx.disabled ? 'Non' : 'Oui'}
+          </button>
+          {fx.replay && <button onClick={fx.replay}>Rejouer en local</button>}
+        </div>
+        {event && (
+          <div
+            className="transmission"
+            key={event.key}
+            role="status"
+            data-replay={Boolean(fx.replaying)}
+          >
+            <small>
+              {fx.replaying ? 'Replay local · ' : ''}
+              {labels[event.kind]} · {event.instance} / {event.board} · #{event.id}
+            </small>
+            <strong>
+              {event.kind === 'card_reassigned' ? `${event.from} → ` : ''}
+              {event.to}
+            </strong>
+          </div>
+        )}
+        {data?.expired && <div className="expired">Données périmées · {data.age} s</div>}
+        {panel && <RoomPanel panel={panel} data={data} notice={notice} close={() => open(null)} />}
+        <aside>
+          <b>W</b>
+          <b>A</b>
+          <b>S</b>
+          <b>D</b> Marcher <span>·</span> Glisser pour tourner <span>·</span> Cliquer pour consulter
+        </aside>
+        <footer>Exploration limitée · Clavier physique requis</footer>
+      </main>
+      {trip && (
+        <div role="status" className="crossing" data-tunnel={!!tunnel}>
+          <div>
+            <small>PASSAGE VERS</small>
+            {zones[trip.arrival.zone].name}
+          </div>
         </div>
       )}
-      {data?.expired && <div className="expired">Données périmées · {data.age} s</div>}
-      {panel && <RoomPanel panel={panel} data={data} notice={notice} close={() => open(null)} />}
-      <aside>
-        <b>W</b>
-        <b>A</b>
-        <b>S</b>
-        <b>D</b> Marcher <span>·</span> Glisser pour tourner <span>·</span> Cliquer pour consulter
-      </aside>
-      <footer>Exploration limitée · Clavier physique requis</footer>
-    </main>
+    </>
   );
 }

@@ -1,9 +1,10 @@
 import { RoundedBox } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Group } from 'three';
 
 import { ink } from '../palette';
+import { nearPortal, type Zone } from '../state/navigation';
 import { type InputGate, move } from './motion';
 import { type Rig, ThirdPersonCamera } from './ThirdPersonCamera';
 
@@ -15,6 +16,7 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   let drag: PointerEvent | null = null;
+  let generation = gate.generation();
   function reset() {
     keys.clear();
     drag = null;
@@ -42,6 +44,7 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
     (e) => {
       if (!gate.canDrag() || e.button !== 0 || !e.isPrimary) return;
       canvas.setPointerCapture(e.pointerId);
+      generation = gate.generation();
       drag = e;
     },
     options,
@@ -49,7 +52,13 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
   canvas.addEventListener(
     'pointermove',
     (e) => {
-      if (!gate.canDrag() || !drag || drag.pointerId !== e.pointerId) return;
+      if (
+        !gate.canDrag() ||
+        generation !== gate.generation() ||
+        !drag ||
+        drag.pointerId !== e.pointerId
+      )
+        return;
       rig.yaw += (e.clientX - drag.clientX) * DRAG_SPEED;
       rig.pitch = Math.min(
         0.9,
@@ -72,24 +81,48 @@ function controls(canvas: HTMLCanvasElement, rig: Rig, gate: InputGate) {
   };
 }
 
-export function PlayerController({ gate }: { gate: InputGate }) {
+export function PlayerController({
+  gate,
+  rig,
+  zone,
+  onNear,
+}: {
+  gate: InputGate;
+  rig: Rig;
+  zone: Zone;
+  onNear: (near: boolean) => void;
+}) {
   const canvas = useThree((s) => s.gl.domElement);
-  const [rig] = useState<Rig>(() => ({ x: 0, z: 4, yaw: 0, pitch: 0.32, frame: 0 }));
+  const camera = useThree((s) => s.camera);
+  const lastNear = useRef(false);
   const { keys } = gate;
-  useEffect(() => controls(canvas, rig, gate), [canvas, gate, rig]);
+  useEffect(() => {
+    const stop = controls(canvas, rig, gate);
+    camera.userData.controllers = (camera.userData.controllers ?? 0) + 1;
+    return () => {
+      stop();
+      camera.userData.controllers--;
+    };
+  }, [canvas, gate, rig, camera]);
   const body = useRef<Group>(null);
   const phase = useRef(0);
   useFrame((_, dt) => {
-    const next = move(rig, keys, rig.yaw, dt);
+    const next = move(rig, keys, rig.yaw, dt, zone === 'belvedere');
+    const near = nearPortal(zone, next);
+    if (near !== lastNear.current) {
+      lastNear.current = near;
+      onNear(near);
+    }
     const dx = next.x - rig.x,
       dz = next.z - rig.z;
     const model = body.current!;
     const distance = Math.hypot(dx, dz);
     if (distance) {
-      model.rotation.y = Math.atan2(-dx, -dz);
+      rig.facing = Math.atan2(-dx, -dz);
       phase.current += distance * STRIDE;
     }
     const swing = distance ? Math.sin(phase.current) : 0;
+    model.rotation.y = rig.facing;
     model.position.set(next.x, Math.abs(swing) * 0.065, next.z);
     for (const limb of model.children)
       if (limb.userData.swing) limb.rotation.x = swing * limb.userData.swing;

@@ -3,13 +3,16 @@ import { seats } from '../state/agentProjection';
 export function inputGate() {
   const keys = new Set<string>();
   let paused = false;
+  let generation = 0;
   return {
+    generation: () => generation,
     keys,
     press(code: string) {
       if (!paused) keys.add(code);
     },
     canDrag: () => !paused,
     panel(value: string | null) {
+      generation++;
       paused = value !== null;
       keys.clear();
     },
@@ -29,7 +32,8 @@ export const HALF_WIDTH = 1.6;
 export const HALF_DEPTH = 0.85;
 const RADIUS = 0.4;
 const limit = (v: number) => Math.min(EDGE - RADIUS, Math.max(RADIUS - EDGE, v));
-function blocked(x: number, z: number) {
+export function blocked(x: number, z: number) {
+  if (limit(x) !== x || limit(z) !== z) return true;
   if (seats.some((seat) => Math.hypot(x - seat.x, z - seat.z) < 1.05)) return true;
   return (
     Math.abs(z) < HALF_DEPTH + RADIUS &&
@@ -37,7 +41,13 @@ function blocked(x: number, z: number) {
   );
 }
 
-export function move(p: Position, keys: ReadonlySet<string>, yaw: number, dt: number): Position {
+export function move(
+  p: Position,
+  keys: ReadonlySet<string>,
+  yaw: number,
+  dt: number,
+  furnished = true,
+): Position {
   const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
   const right = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
   const length = Math.hypot(forward, right);
@@ -46,6 +56,6 @@ export function move(p: Position, keys: ReadonlySet<string>, yaw: number, dt: nu
   const x = p.x + step * (right * Math.cos(yaw) + forward * Math.sin(yaw));
   const z = p.z + step * (right * Math.sin(yaw) - forward * Math.cos(yaw));
   // Resolve axes separately for sliding. A capped step is shorter than either footprint.
-  const nextX = blocked(x, p.z) ? p.x : limit(x);
-  return { x: nextX, z: blocked(nextX, z) ? p.z : limit(z) };
+  const nextX = furnished && blocked(limit(x), p.z) ? p.x : limit(x);
+  return { x: nextX, z: furnished && blocked(nextX, limit(z)) ? p.z : limit(z) };
 }

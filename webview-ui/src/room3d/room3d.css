@@ -329,3 +329,56 @@ button {
     top: 154px;
   }
 }
+.portal {
+  position: absolute;
+  bottom: 94px;
+  left: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #10182c;
+  background: #80ffe4;
+  font-weight: 650;
+}
+.portal:disabled {
+  background: #121532ed;
+  border: 1px solid #80ffe4;
+  color: #80ffe4;
+  cursor: default;
+}
+.portal b {
+  border-color: #10182c66;
+}
+.crossing {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 20;
+  text-align: center;
+  font-size: clamp(20px, 3vw, 40px);
+  font-weight: 650;
+}
+.crossing[data-tunnel='false'] {
+  background: #101533;
+}
+.crossing small {
+  letter-spacing: 0.23em;
+  color: aquamarine;
+}
+main[inert] > :is(header, nav, .effects, .labels, .portal, aside, footer, .expired, .transmission) {
+  visibility: hidden;
+}
+@media (max-width: 1100px) {
+  .portal {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 86px;
+    width: max-content;
+    max-width: 95vw;
+    font-size: 12px;
+  }
+  .transmission {
+    bottom: 145px;
+  }
+}

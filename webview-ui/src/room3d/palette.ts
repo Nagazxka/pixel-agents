@@ -29,4 +29,9 @@ export const ink = {
   window: 0xffcd72,
   ice: 0x8edce9,
   gold: 0xffca74,
+  midnight: 0x101533,
+  deck: 0x193249,
+  radar: 0x426380,
+  orbits: [0x82ffee, 0xffa852, 0x877cea],
+  field: 0x2060a9,
 };
