@@ -1,0 +1,48 @@
+.showcase,
+.remote {
+  position: absolute;
+  z-index: 5;
+  left: 4vw;
+  background: #100f26ed;
+  box-shadow: 0 12px 40px #10092055;
+  border-radius: 16px;
+  padding: 18px 24px;
+}
+.showcase {
+  top: 5vh;
+  border-left: 5px solid;
+}
+.showcase b {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #99f8dd;
+}
+.showcase h1 {
+  font-size: clamp(20px, 2.3vw, 34px);
+  margin: 6px 0;
+}
+.showcase span {
+  font-size: 16px;
+  color: #f5dcad;
+}
+.remote {
+  bottom: 4vh;
+  display: flex;
+  gap: 12px;
+  padding: 8px;
+}
+.remote button {
+  color: white;
+  background: #2c2a4b;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 18px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.remote button:hover {
+  background: #565578;
+}
+dialog::backdrop {
+  background: #15102322;
+}
