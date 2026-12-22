@@ -14,7 +14,13 @@ import {
 import { qaTransferFeed } from '../src/room3d/state/qa';
 
 test('closed route with safe spawns and a reachable light gate outside spawn', () => {
-  expect(Object.keys(zones)).toEqual(['belvedere', 'observatoire', 'salomon', 'pingouin']);
+  expect(Object.keys(zones)).toEqual([
+    'belvedere',
+    'observatoire',
+    'salomon',
+    'pingouin',
+    'toufiq',
+  ]);
   for (const other of [portals.observatoire, portals.salomon]) {
     const p = portals.pingouin;
     expect(Math.hypot(p.x - other.x, p.z - other.z)).toBeGreaterThan(p.radius + other.radius);
@@ -92,6 +98,22 @@ test('workshop is exclusive, locks immediately and restores the entire pose', ()
   expect(depart(home, rig, gate, false)).toBeNull();
   gate.panel(null);
   expect(depart(trip!.arrival, trip!.pose, gate, true)?.pose).toEqual(rig);
+});
+test('studio has its own exclusive gate, synchronous lock and exact return', () => {
+  const gate = inputGate();
+  const p = portals.toufiq;
+  const rig = { ...pose, x: p.x, z: p.z };
+  for (const id of ['observatoire', 'salomon', 'pingouin'] as const) {
+    const other = portals[id];
+    expect(Math.hypot(p.x - other.x, p.z - other.z)).toBeGreaterThan(p.radius + other.radius);
+    expect(depart(home, rig, gate, false, id)).toBeNull();
+    expect(depart(home, { ...pose, ...other }, gate, false, 'toufiq')).toBeNull();
+  }
+  const trip = depart(home, rig, gate, false, 'toufiq')!;
+  expect(trip.arrival.zone).toBe('toufiq');
+  expect(depart(home, rig, gate, false)).toBeNull();
+  gate.panel(null);
+  expect(depart(trip.arrival, trip.pose, gate, true)?.pose).toEqual(rig);
 });
 test('transition consumes handoffs without replay on arrival', () => {
   const trip = depart(home, pose, inputGate(), false)!;

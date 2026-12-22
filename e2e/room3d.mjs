@@ -110,8 +110,8 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction((f) => window.roomProbe().frame > f + 1, (await state()).frame);
-    const gates = page.locator('.portal, .salomon-route, .pingouin-route');
-    assert.equal(await gates.count(), 3);
+    const gates = page.locator('.portal, .salomon-route, .pingouin-route, .toufiq-route');
+    assert.equal(await gates.count(), 4);
     assert.ok(
       await gates.evaluateAll((buttons) => {
         const bounds = buttons.map((button) => button.getBoundingClientRect());
@@ -521,6 +521,54 @@ try {
     Array.from({ length: 8 }, () => [true, false]).flat(),
   );
   console.log('PASS Pingouin: 4 exact returns, exclusive gates, one controller, no replay');
+  const studioSizes = [
+    [1440, 900],
+    [1366, 768],
+    [2560, 1440],
+    [390, 844],
+  ];
+  const studioGate = page.locator('.toufiq-route');
+  assert.ok(await studioGate.isDisabled());
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.roomProbe().z < -2.35);
+  await page.keyboard.up('w');
+  await settle();
+  const north = await state();
+  for (const [width, height] of studioSizes) {
+    await timingViewport({ width, height });
+    const zoom = (await state()).zoom;
+    assert.ok(await studioGate.isEnabled());
+    for (const gate of [portal, destination, workshopGate]) assert.ok(await gate.isDisabled());
+    await capture(`toufiq-portal-${width}`);
+    await studioGate.evaluate((button) => {
+      button.click();
+      for (const code of ['KeyE', 'KeyW'])
+        window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    });
+    await page.locator('main[data-zone="toufiq"]:not([inert])').waitFor();
+    await settle();
+    assert.equal((await state()).z, -1);
+    assert.equal(await replay.count(), 0);
+    await page.locator('.workshop').filter({ hasText: 'Flux partiel' }).click();
+    await dialog.getByText(/activité non confirmée/).waitFor();
+    await page.keyboard.press('e');
+    await frozen();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await portal.click();
+    await page.locator('main[data-zone="belvedere"]:not([inert])').waitFor();
+    await settle();
+    const back = await state();
+    for (const key of poseKeys) assert.equal(back[key], north[key], key);
+    assert.equal(back.zoom, zoom);
+    assert.deepEqual(await transfers(), ['false']);
+    await capture(`toufiq-return-${width}`);
+  }
+  assert.deepEqual(
+    await page.evaluate(() => window.locks.slice(48)),
+    Array.from({ length: 8 }, () => [true, false]).flat(),
+  );
+  console.log('PASS Toufiq: 4 exact returns, exclusive gates, one controller, no replay', north);
   await timingViewport(desktop);
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
   await page.keyboard.press('e');
@@ -738,6 +786,90 @@ try {
   );
   assert.doesNotMatch(await summary.innerText(), /Actifs/);
   console.log('PASS Pingouin QA: four states, duplicate IDs, hostile, empty, absent, expired');
+  // QA · Simulation only: intercepted GET, never a business write.
+  const design = {
+    ...tech,
+    assignee: 'toufiq',
+    cards: [
+      decision,
+      { ...originals[1], title: 'QA · Parcours mobile' },
+      { ...originals[2], title: 'QA · Maquette' },
+      { ...originals[3], title: 'QA · Campagne' },
+    ],
+  };
+  fixture.delay = 0;
+  fixture.boards[0].agents = [design, { ...design, assignee: 'Toufiq', avatar_id: 2 }];
+  await hd.reload();
+  await hd.locator('canvas[data-player-ready]').waitFor();
+  await hd.keyboard.down('w');
+  await hd.locator('.toufiq-route:enabled').waitFor();
+  await hd.keyboard.up('w');
+  await hd.keyboard.press('e');
+  const studio = hd.getByRole('dialog', { name: 'Toufiq · Studio création & UX' });
+  await summary
+    .filter({ hasText: 'Actifs : 1 · En revue : 1 · Bloqués : 1 · Non confirmés : 1' })
+    .waitFor();
+  for (const [width, height] of studioSizes) {
+    await hd.setViewportSize({ width, height });
+    await hd.waitForFunction((w) => document.querySelector('canvas').width === w * 1.5, width);
+    assert.ok(
+      await hd.evaluate(() => {
+        const nav = document.querySelector('nav').getBoundingClientRect();
+        const header = document.querySelector('header').getBoundingClientRect();
+        return nav.left >= header.right + 4 || nav.top >= header.bottom + 4;
+      }),
+    );
+    if (process.argv[2])
+      await hd.screenshot({
+        path: `${process.argv[2]}/toufiq-zone-${width}.png`,
+        scale: 'css',
+        style: 'nav small::before { content: "QA · Simulation / "; }',
+      });
+    await summary.click();
+    await studio.waitFor();
+    assert.equal(await studio.locator('article').count(), 4);
+    assert.deepEqual(await studio.locator('article strong').allTextContents(), [
+      'Actif prouvé',
+      'En revue',
+      'Bloqué',
+      'Non confirmé',
+    ]);
+    const text = await studio.innerText();
+    for (const word of [
+      'local / QA · Simulation',
+      'ready',
+      'Flux :',
+      decision.title,
+      decision.block.kind,
+      decision.block.reason,
+    ])
+      assert.ok(text.includes(word), word);
+    assert.equal(await studio.locator('img,script,.decision,a').count(), 0);
+    assert.ok(await studio.locator('.detail').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (process.argv[2])
+      await hd.screenshot({ path: `${process.argv[2]}/toufiq-panel-${width}.png`, scale: 'css' });
+    await hd.keyboard.press('Escape');
+    await studio.waitFor({ state: 'hidden' });
+  }
+  await summary.click();
+  const proofs = design.cards;
+  design.cards = [];
+  await studio.getByText(/Aucune carte Toufiq/).waitFor();
+  assert.equal(await studio.locator('article').count(), 0);
+  fixture.boards[0].agents = [];
+  await studio.getByText(/Toufiq absent.*historique/).waitFor();
+  fixture.boards[0].agents = [design];
+  design.cards = proofs;
+  fixture.delay = 60;
+  await studio.getByText(/Flux périmé/).waitFor();
+  assert.deepEqual(
+    await studio.locator('article strong').allTextContents(),
+    Array(4).fill('Non confirmé'),
+  );
+  assert.doesNotMatch(await summary.innerText(), /Actifs/);
+  console.log(
+    'PASS Toufiq QA: raw profile, four states, duplicates, hostile, empty, absent, expired',
+  );
   await hd.setViewportSize({ width: 390, height: 844 });
   await hd.goto(base + entry + '?qa');
   await hd.waitForFunction(() => window.roomProbe?.()?.frame > 2);

@@ -18,9 +18,19 @@ function classify(card: HermesCard, proven: boolean): Channel {
 }
 
 export function pingouin(data: RoomData | null) {
+  return workshopView(data, 'sourcing');
+}
+
+export function workshopView(
+  data: RoomData | null,
+  assignee: 'sourcing' | 'toufiq',
+  ambiguous = false,
+) {
+  const zone = assignee === 'sourcing' ? 'pingouin' : 'toufiq';
   const boards = data?.boards ?? [];
   // Check every source, including other assignees, before claiming any activity.
   const complete =
+    !ambiguous &&
     !data?.expired &&
     boards.length > 0 &&
     boards.every(
@@ -31,7 +41,7 @@ export function pingouin(data: RoomData | null) {
         ),
     );
   const sources = boards.flatMap((board) =>
-    board.agents.filter((a) => a.assignee === 'sourcing').map((agent) => ({ board, agent })),
+    board.agents.filter((a) => a.assignee === assignee).map((agent) => ({ board, agent })),
   );
   const counts = { active: 0, review: 0, blocked: 0, unknown: 0 };
   const entries = sources.flatMap(({ board, agent }) =>
@@ -73,8 +83,13 @@ export function pingouin(data: RoomData | null) {
   else if (!boards.some((b) => b.source_state === 'ok'))
     summary = 'Flux indisponible · activité non confirmée';
   else if (!complete) summary = 'Flux partiel · activité non confirmée';
-  else if (!sources.length) summary = 'Pingouin absent du flux';
-  else if (!rows.length) summary = 'Aucune carte Pingouin';
-  return { counts, rows, summary, complete, age: data?.age };
+  else if (!sources.length)
+    summary =
+      zone === 'pingouin'
+        ? 'Pingouin absent du flux'
+        : 'Toufiq absent du flux · profil historique non observé parmi les actifs';
+  else if (!rows.length)
+    summary = zone === 'pingouin' ? 'Aucune carte Pingouin' : 'Aucune carte Toufiq';
+  return { zone, counts, rows, summary, complete, age: data?.age } as const;
 }
 export type WorkshopView = ReturnType<typeof pingouin>;

@@ -11,12 +11,13 @@ export function Portal({ destination }: { destination: keyof typeof portals }) {
   const portal = portals[destination];
   const diamond = destination === 'salomon';
   const hex = destination === 'pingouin';
-  const color = hex ? 'deepskyblue' : diamond ? ink.gold : mint;
-  const sides = hex ? 6 : diamond ? 4 : 12;
+  const studio = destination === 'toufiq';
+  const color = studio ? 'hotpink' : hex ? 'deepskyblue' : diamond ? ink.gold : mint;
+  const sides = studio ? 3 : hex ? 6 : diamond ? 4 : 12;
   return (
     <group
       position={[portal.x, 0, portal.z]}
-      rotation-y={hex ? 0 : diamond ? -0.45 : 0.45}
+      rotation-y={hex || studio ? 0 : diamond ? -0.45 : 0.45}
       scale={0.8}
     >
       <mesh position-y={0.025} rotation-x={-Math.PI / 2}>
@@ -24,12 +25,17 @@ export function Portal({ destination }: { destination: keyof typeof portals }) {
         <meshBasicMaterial color={color} />
       </mesh>
       {[0, 1, 2].map((i) => (
-        <mesh key={i} position={[0, 1.23, -i * 0.16]} scale-y={1.24}>
+        <mesh
+          key={i}
+          position={[0, 1.23, -i * 0.16]}
+          scale-y={1.24}
+          rotation-z={studio ? Math.PI / 2 : 0}
+        >
           <torusGeometry args={[0.98 - i * 0.13, i === 0 ? 0.035 : 0.014, 6, sides]} />
           <meshBasicMaterial color={i === 1 ? amber : color} />
         </mesh>
       ))}
-      <mesh position-y={1.23} scale-y={1.24}>
+      <mesh position-y={1.23} scale-y={1.24} rotation-z={studio ? Math.PI / 2 : 0}>
         <circleGeometry args={[0.96, sides]} />
         <meshBasicMaterial
           color={diamond ? ink.spire : ink.field}

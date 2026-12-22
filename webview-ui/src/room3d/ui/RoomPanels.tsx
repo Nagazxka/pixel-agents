@@ -36,7 +36,7 @@ export function Arbitrations({ view }: { view: ArbitrationView }) {
 function Chantiers({ view }: { view: WorkshopView }) {
   return (
     <>
-      <h2 id="panel-title">{zones.pingouin.name}</h2>
+      <h2 id="panel-title">{zones[view.zone].name}</h2>
       <strong role="status">{view.summary}</strong>
       {view.rows.map(({ key, kind, instance, board, card }) => (
         <article key={key}>
@@ -171,7 +171,7 @@ export function RoomPanel({
         <button onClick={close}>Fermer</button>
       </div>
       <div className="detail" tabIndex={0}>
-        {panel === 'pingouin' && workshop ? (
+        {workshop && panel === workshop.zone ? (
           <Chantiers view={workshop} />
         ) : panel === 'salomon' && arbitration ? (
           <Arbitrations view={arbitration} />

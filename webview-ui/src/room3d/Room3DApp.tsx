@@ -19,6 +19,7 @@ import { pingouin } from './state/pingouin';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
 import { salomon } from './state/salomon';
+import { toufiq } from './state/toufiq';
 import { useEffects } from './state/useEffects';
 import { RoomPanel } from './ui/RoomPanels';
 import { WebGLFallback } from './ui/WebGLFallback';
@@ -92,7 +93,8 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const data = feed ? project(feed, now, snapshot.status === 'network') : null;
   const agents = data?.agents ?? [];
   const arbitration = visit.zone === 'salomon' ? salomon(data) : undefined;
-  const workshop = visit.zone === 'pingouin' ? pingouin(data) : undefined;
+  const workshop =
+    visit.zone === 'toufiq' ? toufiq(data) : visit.zone === 'pingouin' ? pingouin(data) : undefined;
   const effectFeed = useMemo(
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
@@ -200,9 +202,19 @@ function Room({ onLoss }: { onLoss: () => void }) {
           </button>
         )}
         {workshop && (
-          <button className="workshop" aria-haspopup="dialog" onClick={() => open('pingouin')}>
+          <button className="workshop" aria-haspopup="dialog" onClick={() => open(workshop.zone)}>
             <strong aria-live="polite">{workshop.summary}</strong>
             <small>Consulter les chantiers →</small>
+          </button>
+        )}
+        {!outside && (
+          <button
+            className="toufiq-route"
+            disabled={near !== 'toufiq' || !!trip}
+            aria-keyshortcuts={near === 'toufiq' ? 'E' : undefined}
+            onClick={() => cross('toufiq')}
+          >
+            {near === 'toufiq' ? 'E · ' : 'Triangle rose · '}Toufiq
           </button>
         )}
         {!outside && (
@@ -239,7 +251,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
         <nav>
           <small role="status">{source}</small>
           {workshop ? (
-            <button onClick={() => open('pingouin')}>Chantiers</button>
+            <button onClick={() => open(workshop.zone)}>Chantiers</button>
           ) : (
             <button onClick={() => open('kanban')}>Kanban</button>
           )}

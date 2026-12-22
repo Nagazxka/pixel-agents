@@ -6,11 +6,12 @@ export interface Pose extends Position {
   distance: number;
   facing: number;
 }
-export type Zone = 'belvedere' | 'observatoire' | 'salomon' | 'pingouin';
+export type Zone = 'belvedere' | keyof typeof portals;
 export const portals = {
   observatoire: { x: -3.32, z: 4.7, radius: 1.85 },
   salomon: { x: 3.32, z: 4.7, radius: 1.65 },
   pingouin: { x: 0, z: 0.5, radius: 1.4 },
+  toufiq: { x: 0, z: -3.2, radius: 1.4 },
 } as const;
 const spawn = { x: 0, z: 4, yaw: 0, pitch: 0.32, distance: 6, facing: 0 };
 export const zones = {
@@ -33,6 +34,12 @@ export const zones = {
     to: 'belvedere',
     spawn: { ...spawn, z: -1, pitch: 0.16 },
   },
+  toufiq: {
+    id: 'toufiq',
+    name: 'Toufiq · Studio création & UX',
+    to: 'belvedere',
+    spawn: { ...spawn, z: -1, pitch: 0.16 },
+  },
 } as const satisfies { [K in Zone]: { id: K; name: string; to: Zone; spawn: Pose } };
 export interface Visit {
   zone: Zone;
@@ -41,7 +48,7 @@ export interface Visit {
 export const home: Visit = { zone: 'belvedere' };
 export function nearbyDestination(zone: Zone, p: Position): Zone | null {
   if (zone !== 'belvedere') return 'belvedere';
-  for (const id of ['observatoire', 'salomon', 'pingouin'] as const) {
+  for (const id of ['observatoire', 'salomon', 'pingouin', 'toufiq'] as const) {
     const portal = portals[id];
     if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius) return id;
   }

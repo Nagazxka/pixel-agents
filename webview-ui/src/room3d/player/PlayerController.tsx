@@ -112,7 +112,7 @@ export function PlayerController({
   const phase = useRef(0);
   useFrame(({ size }, dt) => {
     const zoom =
-      zone === 'pingouin'
+      zone === 'pingouin' || zone === 'toufiq'
         ? Math.min(1, size.width / size.height)
         : zone === 'belvedere' && size.width < size.height
           ? size.width / size.height / GATE_FRAME_ASPECT

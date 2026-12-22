@@ -34,4 +34,12 @@ export const ink = {
   radar: 0x426380,
   orbits: [0x82ffee, 0xffa852, 0x877cea],
   field: 0x2060a9,
+  studio: {
+    plum: 0x321e47,
+    paper: 0xfff1db,
+    lacquer: 0xab507b,
+    trim: 0xffafd0,
+    floor: 0x76436b,
+    backdrop: 0x63355e,
+  },
 };
