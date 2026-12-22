@@ -166,13 +166,15 @@ article p {
     left: 10px;
     padding: 6px 12px;
   }
-  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel']) > header {
+  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel'], [data-zone='sourcing'])
+    > header {
     font-size: 12px;
     letter-spacing: 0.02em;
     right: 10px;
     width: fit-content;
   }
-  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel']) > nav {
+  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel'], [data-zone='sourcing'])
+    > nav {
     top: 60px;
   }
   nav {
@@ -338,6 +340,7 @@ button {
     top: 154px;
   }
 }
+.sourcing-route,
 .ruel-route,
 .toufiq-route,
 .pingouin-route,
@@ -365,6 +368,22 @@ button {
   .pingouin-route {
     bottom: 154px;
   }
+}
+.sourcing-route,
+main[data-zone='sourcing'] .workshop {
+  color: plum;
+}
+.sourcing-route {
+  bottom: 214px;
+  left: auto;
+  right: 24px;
+}
+.sourcing-route:disabled {
+  cursor: default;
+}
+.sourcing-route:enabled {
+  background: plum;
+  color: #101533;
 }
 .ruel-route:disabled,
 .toufiq-route:disabled,
@@ -484,6 +503,7 @@ main[inert]
     .labels,
     .portal,
     .salomon-route,
+    .sourcing-route,
     .ruel-route,
     .toufiq-route,
     .pingouin-route,
@@ -497,6 +517,7 @@ main[inert]
   visibility: hidden;
 }
 @media (max-width: 1100px) {
+  .sourcing-route,
   .ruel-route,
   .toufiq-route,
   .pingouin-route,
@@ -508,6 +529,10 @@ main[inert]
     max-width: 90vw;
     font-size: 13px;
     text-align: center;
+  }
+  .sourcing-route {
+    bottom: 346px;
+    right: auto;
   }
   .ruel-route {
     bottom: 294px;
@@ -536,6 +561,6 @@ main[inert]
     font-size: 12px;
   }
   .transmission {
-    bottom: 346px;
+    bottom: 398px;
   }
 }

@@ -13,20 +13,23 @@ export function Portal({ destination }: { destination: keyof typeof portals }) {
   const hex = destination === 'pingouin';
   const studio = destination === 'toufiq';
   const tower = destination === 'ruel';
-  const color = tower
-    ? ink.lime
-    : studio
-      ? 'hotpink'
-      : hex
-        ? 'deepskyblue'
-        : diamond
-          ? ink.gold
-          : mint;
-  const sides = tower ? 5 : studio ? 3 : hex ? 6 : diamond ? 4 : 12;
+  const line = destination === 'sourcing';
+  const color = line
+    ? 'plum'
+    : tower
+      ? ink.lime
+      : studio
+        ? 'hotpink'
+        : hex
+          ? 'deepskyblue'
+          : diamond
+            ? ink.gold
+            : mint;
+  const sides = line ? 8 : tower ? 5 : studio ? 3 : hex ? 6 : diamond ? 4 : 12;
   return (
     <group
       position={[portal.x, 0, portal.z]}
-      rotation-y={hex || studio || tower ? 0 : diamond ? -0.45 : 0.45}
+      rotation-y={hex || studio || tower ? 0 : diamond || line ? -0.45 : 0.45}
       scale={0.8}
     >
       <mesh position-y={0.025} rotation-x={-Math.PI / 2}>

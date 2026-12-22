@@ -43,8 +43,12 @@ export function workshopView(
   data: RoomData | null,
   assignee: keyof typeof workshops,
   ambiguous = false,
+  destination:
+    (typeof workshops)[keyof typeof workshops] | { zone: 'sourcing'; name: 'Sourcing' } = workshops[
+    assignee
+  ],
 ) {
-  const { zone, name } = workshops[assignee];
+  const { zone, name } = destination;
   const boards = data?.boards ?? [];
   // Check every source, including other assignees, before claiming any activity.
   const complete =
@@ -109,4 +113,4 @@ export function workshopView(
   else if (!rows.length) summary = `Aucune carte ${name}`;
   return { zone, counts, rows, summary, complete, age: data?.age } as const;
 }
-export type WorkshopView = ReturnType<typeof pingouin>;
+export type WorkshopView = ReturnType<typeof pingouin> & { note?: string };

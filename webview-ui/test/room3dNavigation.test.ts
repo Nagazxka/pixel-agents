@@ -21,6 +21,7 @@ test('closed route with safe spawns and a reachable light gate outside spawn', (
     'pingouin',
     'toufiq',
     'ruel',
+    'sourcing',
   ]);
   for (const other of [portals.observatoire, portals.salomon]) {
     const p = portals.pingouin;
@@ -130,6 +131,23 @@ test('tower is exclusive and restores the entire pose after locking inputs', () 
   gate.press('KeyW');
   expect(gate.keys.size).toBe(0);
   expect(depart(home, rig, gate, false)).toBeNull();
+  gate.panel(null);
+  expect(depart(trip.arrival, trip.pose, gate, true)?.pose).toEqual(rig);
+});
+test('sourcing is disjoint, locks on entry and restores the exact pose', () => {
+  const gate = inputGate();
+  const p = portals.sourcing;
+  const rig = { ...pose, x: p.x, z: p.z };
+  for (const other of Object.values(portals)) {
+    if (other === p) continue;
+    expect(Math.hypot(p.x - other.x, p.z - other.z)).toBeGreaterThan(p.radius + other.radius);
+    expect(depart(home, { ...pose, ...other }, gate, false, 'sourcing')).toBeNull();
+  }
+  const trip = depart(home, rig, gate, false, 'sourcing')!;
+  expect(trip.arrival.zone).toBe('sourcing');
+  expect(depart(home, rig, gate, false)).toBeNull();
+  gate.press('KeyW');
+  expect(gate.keys.size).toBe(0);
   gate.panel(null);
   expect(depart(trip.arrival, trip.pose, gate, true)?.pose).toEqual(rig);
 });

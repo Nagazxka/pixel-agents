@@ -111,9 +111,9 @@ try {
     await page.setViewportSize({ width, height });
     await page.waitForFunction((f) => window.roomProbe().frame > f + 1, (await state()).frame);
     const gates = page.locator(
-      '.portal, .salomon-route, .pingouin-route, .toufiq-route, .ruel-route',
+      '.portal, .salomon-route, .pingouin-route, .toufiq-route, .ruel-route, .sourcing-route',
     );
-    assert.equal(await gates.count(), 5);
+    assert.equal(await gates.count(), 6);
     assert.ok(
       await gates.evaluateAll((buttons) => {
         const bounds = buttons.map((button) => button.getBoundingClientRect());
@@ -620,6 +620,57 @@ try {
     Array.from({ length: 8 }, () => [true, false]).flat(),
   );
   console.log('PASS Ruel: 4 exact returns, exclusive gates, one controller, no replay', towerPose);
+  const lineGate = page.locator('.sourcing-route');
+  assert.ok(await lineGate.isDisabled());
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.roomProbe().z < -6.2);
+  await page.keyboard.up('w');
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => window.roomProbe().x > 2.85);
+  await page.keyboard.up('d');
+  await settle();
+  const linePose = await state();
+  const limitNote =
+    'le feed ne sépare pas technique et sourcing ; aucune étape métier n’est inférée';
+  for (const [width, height] of studioSizes) {
+    await timingViewport({ width, height });
+    const zoom = (await state()).zoom;
+    assert.ok(await lineGate.isEnabled());
+    for (const gate of [portal, destination, workshopGate, studioGate, towerGate])
+      assert.ok(await gate.isDisabled());
+    await capture(`sourcing-portal-${width}`);
+    await lineGate.evaluate((button) => {
+      button.click();
+      for (const code of ['KeyE', 'KeyW'])
+        window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    });
+    await page.locator('main[data-zone="sourcing"]:not([inert])').waitFor();
+    await settle();
+    assert.equal((await state()).z, -1);
+    assert.equal(await replay.count(), 0);
+    await page.locator('.workshop').filter({ hasText: limitNote }).click();
+    await dialog.getByText(/Flux partiel/).waitFor();
+    await page.keyboard.press('e');
+    await frozen();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await portal.click();
+    await page.locator('main[data-zone="belvedere"]:not([inert])').waitFor();
+    await settle();
+    const back = await state();
+    for (const key of poseKeys) assert.equal(back[key], linePose[key], key);
+    assert.equal(back.zoom, zoom);
+    assert.deepEqual(await transfers(), ['false']);
+    await capture(`sourcing-return-${width}`);
+  }
+  assert.deepEqual(
+    await page.evaluate(() => window.locks.slice(80)),
+    Array.from({ length: 8 }, () => [true, false]).flat(),
+  );
+  console.log(
+    'PASS Sourcing: 4 exact returns, exclusive gates, one controller, no replay',
+    linePose,
+  );
   await timingViewport(desktop);
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 2000)));
   await page.keyboard.press('e');
@@ -854,7 +905,13 @@ try {
     await hd.reload();
     await hd.locator('canvas[data-player-ready]').waitFor();
     await hd.keyboard.down('w');
+    if (zone === 'sourcing') {
+      await hd.locator('.ruel-route:enabled').waitFor();
+      await hd.keyboard.up('w');
+      await hd.keyboard.down('d');
+    }
     await hd.locator(`.${zone}-route:enabled`).waitFor();
+    if (zone === 'sourcing') await hd.keyboard.up('d');
     await hd.keyboard.up('w');
     await hd.keyboard.press('e');
     const studio = hd.getByRole('dialog', { name: title });
@@ -887,6 +944,7 @@ try {
         'Non confirmé',
       ]);
       const text = await studio.innerText();
+      if (zone === 'sourcing') assert.ok(text.includes(limitNote));
       for (const word of [
         'local / QA · Simulation',
         'ready',
@@ -915,7 +973,7 @@ try {
     await studio.getByText(absent).waitFor();
     fixture.boards[0].agents = [profile];
     profile.cards = proofs;
-    if (zone === 'ruel') {
+    if (zone === 'ruel' || zone === 'sourcing') {
       profile.cards = [...proofs, { ...proofs[1], status: 'running', heartbeat_state: 'stale' }];
       await studio.getByText(/Flux partiel/).waitFor();
       assert.deepEqual(
@@ -958,6 +1016,15 @@ try {
     'Ruel',
     /Aucune carte Ruel/,
     /Ruel absent du flux/,
+  );
+  // QA · Simulation: intentionally the very same raw queue as Pingouin.
+  await checkWorkshop(
+    'sourcing',
+    'Sourcing · Ligne de qualification',
+    tech,
+    'Sourcing',
+    /Aucune carte Sourcing/,
+    /Sourcing absent du flux/,
   );
   await hd.setViewportSize({ width: 390, height: 844 });
   await hd.goto(base + entry + '?qa');

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { inputGate } from './player/motion';
 import { PlayerController } from './player/PlayerController';
 import type { Rig } from './player/ThirdPersonCamera';
-import { project, signals } from './state/agentProjection';
+import { project, type RoomData, signals } from './state/agentProjection';
 import { stations } from './state/eventDiff';
 import {
   depart,
@@ -15,11 +15,12 @@ import {
   type Zone,
   zones,
 } from './state/navigation';
-import { pingouin } from './state/pingouin';
+import { pingouin, type WorkshopView } from './state/pingouin';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
 import { ruel } from './state/ruel';
 import { salomon } from './state/salomon';
+import { sourcing } from './state/sourcing';
 import { toufiq } from './state/toufiq';
 import { useEffects } from './state/useEffects';
 import { RoomPanel } from './ui/RoomPanels';
@@ -52,6 +53,12 @@ const labels = {
   card_completed: 'Terminée',
   card_started: 'Démarrée',
   card_blocked: 'Bloquée',
+};
+const workshops: Partial<Record<Zone, (data: RoomData | null) => WorkshopView>> = {
+  pingouin,
+  toufiq,
+  ruel,
+  sourcing,
 };
 function Room({ onLoss }: { onLoss: () => void }) {
   const [gate] = useState(inputGate);
@@ -94,14 +101,7 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const data = feed ? project(feed, now, snapshot.status === 'network') : null;
   const agents = data?.agents ?? [];
   const arbitration = visit.zone === 'salomon' ? salomon(data) : undefined;
-  const workshop =
-    visit.zone === 'ruel'
-      ? ruel(data)
-      : visit.zone === 'toufiq'
-        ? toufiq(data)
-        : visit.zone === 'pingouin'
-          ? pingouin(data)
-          : undefined;
+  const workshop = workshops[visit.zone]?.(data);
   const effectFeed = useMemo(
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
@@ -211,7 +211,18 @@ function Room({ onLoss }: { onLoss: () => void }) {
         {workshop && (
           <button className="workshop" aria-haspopup="dialog" onClick={() => open(workshop.zone)}>
             <strong aria-live="polite">{workshop.summary}</strong>
+            {workshop.note && <small>{workshop.note}</small>}
             <small>Consulter les chantiers →</small>
+          </button>
+        )}
+        {!outside && (
+          <button
+            className="sourcing-route"
+            disabled={near !== 'sourcing' || !!trip}
+            aria-keyshortcuts={near === 'sourcing' ? 'E' : undefined}
+            onClick={() => cross('sourcing')}
+          >
+            {near === 'sourcing' ? 'E · ' : 'Octogone mauve · '}Sourcing
           </button>
         )}
         {!outside && (

@@ -11,6 +11,7 @@ import { Portal } from './Portal';
 import { RoomShell } from './RoomShell';
 import { Ruel } from './Ruel';
 import { Salomon } from './Salomon';
+import { Sourcing } from './Sourcing';
 import { Toufiq } from './Toufiq';
 
 // A direction-only sunset: the horizon stays at infinity during traversal.
@@ -82,7 +83,9 @@ export function AgentRoomScene({
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
       {zone !== 'salomon' && !workshop && <KanbanBoard open={open} />}
-      {workshop?.zone === 'ruel' ? (
+      {workshop?.zone === 'sourcing' ? (
+        <Sourcing counts={workshop.counts} open={open} />
+      ) : workshop?.zone === 'ruel' ? (
         <Ruel counts={workshop.counts} open={open} />
       ) : workshop?.zone === 'toufiq' ? (
         <Toufiq counts={workshop.counts} open={open} />
@@ -108,6 +111,7 @@ export function AgentRoomScene({
           <Portal destination="pingouin" />
           <Portal destination="toufiq" />
           <Portal destination="ruel" />
+          <Portal destination="sourcing" />
           {seats.map((seat, index) => (
             <AgentStation
               key={index}

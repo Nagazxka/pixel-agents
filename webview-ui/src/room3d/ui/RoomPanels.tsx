@@ -37,6 +37,7 @@ function Chantiers({ view }: { view: WorkshopView }) {
   return (
     <>
       <h2 id="panel-title">{zones[view.zone].name}</h2>
+      {view.note && <p>{view.note}</p>}
       <strong role="status">{view.summary}</strong>
       {view.rows.map(({ key, kind, instance, board, card }) => (
         <article key={key}>
