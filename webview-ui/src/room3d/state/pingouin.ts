@@ -21,12 +21,30 @@ export function pingouin(data: RoomData | null) {
   return workshopView(data, 'sourcing');
 }
 
+export function ambiguousSnapshot(data: RoomData | null) {
+  return data?.boards.some((board) =>
+    board.agents.some((agent) =>
+      agent.cards.some((card) =>
+        card.status === 'running'
+          ? card.heartbeat_state !== 'live' || agent.running_proven !== true
+          : card.heartbeat_state !== 'not-applicable' || !card.status.trim(),
+      ),
+    ),
+  );
+}
+
+const workshops = {
+  sourcing: { zone: 'pingouin', name: 'Pingouin' },
+  toufiq: { zone: 'toufiq', name: 'Toufiq' },
+  seo: { zone: 'ruel', name: 'Ruel' },
+} as const;
+
 export function workshopView(
   data: RoomData | null,
-  assignee: 'sourcing' | 'toufiq',
+  assignee: keyof typeof workshops,
   ambiguous = false,
 ) {
-  const zone = assignee === 'sourcing' ? 'pingouin' : 'toufiq';
+  const { zone, name } = workshops[assignee];
   const boards = data?.boards ?? [];
   // Check every source, including other assignees, before claiming any activity.
   const complete =
@@ -85,11 +103,10 @@ export function workshopView(
   else if (!complete) summary = 'Flux partiel · activité non confirmée';
   else if (!sources.length)
     summary =
-      zone === 'pingouin'
-        ? 'Pingouin absent du flux'
-        : 'Toufiq absent du flux · profil historique non observé parmi les actifs';
-  else if (!rows.length)
-    summary = zone === 'pingouin' ? 'Aucune carte Pingouin' : 'Aucune carte Toufiq';
+      zone === 'toufiq'
+        ? 'Toufiq absent du flux · profil historique non observé parmi les actifs'
+        : `${name} absent du flux`;
+  else if (!rows.length) summary = `Aucune carte ${name}`;
   return { zone, counts, rows, summary, complete, age: data?.age } as const;
 }
 export type WorkshopView = ReturnType<typeof pingouin>;

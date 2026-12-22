@@ -32,6 +32,7 @@ export const ink = {
   midnight: 0x101533,
   deck: 0x193249,
   radar: 0x426380,
+  lime: 0xbcff70,
   orbits: [0x82ffee, 0xffa852, 0x877cea],
   field: 0x2060a9,
   studio: {

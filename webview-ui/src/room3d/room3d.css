@@ -166,13 +166,13 @@ article p {
     left: 10px;
     padding: 6px 12px;
   }
-  main:is([data-zone='pingouin'], [data-zone='toufiq']) > header {
+  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel']) > header {
     font-size: 12px;
     letter-spacing: 0.02em;
     right: 10px;
     width: fit-content;
   }
-  main:is([data-zone='pingouin'], [data-zone='toufiq']) > nav {
+  main:is([data-zone='pingouin'], [data-zone='toufiq'], [data-zone='ruel']) > nav {
     top: 60px;
   }
   nav {
@@ -338,6 +338,7 @@ button {
     top: 154px;
   }
 }
+.ruel-route,
 .toufiq-route,
 .pingouin-route,
 .workshop,
@@ -365,6 +366,7 @@ button {
     bottom: 154px;
   }
 }
+.ruel-route:disabled,
 .toufiq-route:disabled,
 .pingouin-route:disabled {
   cursor: default;
@@ -372,6 +374,17 @@ button {
 .toufiq-route,
 main[data-zone='toufiq'] .workshop {
   color: #ffa9db;
+}
+.ruel-route,
+main[data-zone='ruel'] .workshop {
+  color: #bcff70;
+}
+.ruel-route {
+  bottom: 214px;
+}
+.ruel-route:enabled {
+  background: #bcff70;
+  color: #101533;
 }
 .toufiq-route:enabled {
   background: #ffa9db;
@@ -471,6 +484,7 @@ main[inert]
     .labels,
     .portal,
     .salomon-route,
+    .ruel-route,
     .toufiq-route,
     .pingouin-route,
     .workshop,
@@ -483,6 +497,7 @@ main[inert]
   visibility: hidden;
 }
 @media (max-width: 1100px) {
+  .ruel-route,
   .toufiq-route,
   .pingouin-route,
   .workshop {
@@ -493,6 +508,9 @@ main[inert]
     max-width: 90vw;
     font-size: 13px;
     text-align: center;
+  }
+  .ruel-route {
+    bottom: 294px;
   }
   .toufiq-route {
     bottom: 242px;
@@ -518,6 +536,6 @@ main[inert]
     font-size: 12px;
   }
   .transmission {
-    bottom: 292px;
+    bottom: 346px;
   }
 }

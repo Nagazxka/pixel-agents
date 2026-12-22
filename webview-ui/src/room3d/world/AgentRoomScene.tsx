@@ -9,6 +9,7 @@ import { AgentStation, KanbanBoard } from './AgentStation';
 import { Pingouin } from './Pingouin';
 import { Portal } from './Portal';
 import { RoomShell } from './RoomShell';
+import { Ruel } from './Ruel';
 import { Salomon } from './Salomon';
 import { Toufiq } from './Toufiq';
 
@@ -81,7 +82,9 @@ export function AgentRoomScene({
       <hemisphereLight args={[ink.sky, ink.bounce, 1.65]} />
       <directionalLight position={[5, 6, -5]} color={ink.sun} intensity={2.5} />
       {zone !== 'salomon' && !workshop && <KanbanBoard open={open} />}
-      {workshop?.zone === 'toufiq' ? (
+      {workshop?.zone === 'ruel' ? (
+        <Ruel counts={workshop.counts} open={open} />
+      ) : workshop?.zone === 'toufiq' ? (
         <Toufiq counts={workshop.counts} open={open} />
       ) : workshop ? (
         <Pingouin counts={workshop.counts} open={open} />
@@ -104,6 +107,7 @@ export function AgentRoomScene({
           <Portal destination="salomon" />
           <Portal destination="pingouin" />
           <Portal destination="toufiq" />
+          <Portal destination="ruel" />
           {seats.map((seat, index) => (
             <AgentStation
               key={index}

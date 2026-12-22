@@ -18,6 +18,7 @@ import {
 import { pingouin } from './state/pingouin';
 import { qaFeed, qaTransferFeed } from './state/qa';
 import { isQA, pollRoom, type Snapshot } from './state/roomFeed';
+import { ruel } from './state/ruel';
 import { salomon } from './state/salomon';
 import { toufiq } from './state/toufiq';
 import { useEffects } from './state/useEffects';
@@ -94,7 +95,13 @@ function Room({ onLoss }: { onLoss: () => void }) {
   const agents = data?.agents ?? [];
   const arbitration = visit.zone === 'salomon' ? salomon(data) : undefined;
   const workshop =
-    visit.zone === 'toufiq' ? toufiq(data) : visit.zone === 'pingouin' ? pingouin(data) : undefined;
+    visit.zone === 'ruel'
+      ? ruel(data)
+      : visit.zone === 'toufiq'
+        ? toufiq(data)
+        : visit.zone === 'pingouin'
+          ? pingouin(data)
+          : undefined;
   const effectFeed = useMemo(
     () => (qa ? qaTransferFeed(now, now >= qaTransferAt) : feed),
     [feed, now],
@@ -205,6 +212,16 @@ function Room({ onLoss }: { onLoss: () => void }) {
           <button className="workshop" aria-haspopup="dialog" onClick={() => open(workshop.zone)}>
             <strong aria-live="polite">{workshop.summary}</strong>
             <small>Consulter les chantiers →</small>
+          </button>
+        )}
+        {!outside && (
+          <button
+            className="ruel-route"
+            disabled={near !== 'ruel' || !!trip}
+            aria-keyshortcuts={near === 'ruel' ? 'E' : undefined}
+            onClick={() => cross('ruel')}
+          >
+            {near === 'ruel' ? 'E · ' : 'Pentagone vert · '}Ruel
           </button>
         )}
         {!outside && (
